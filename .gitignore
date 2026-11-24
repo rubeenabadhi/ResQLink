@@ -1,0 +1,35 @@
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.log
+venv/
+.venv/
+.pytest_cache/
+
+# Django
+staticfiles/
+media/
+db.sqlite3
+
+# React / Node
+node_modules/
+dist/
+build/
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker/

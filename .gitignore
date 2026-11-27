@@ -33,3 +33,7 @@ Thumbs.db
 
 # Docker
 .docker/
+
+# Planning extraction
+_extracted_planning/
+

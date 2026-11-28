@@ -138,12 +138,15 @@ class EmergencyMetadataView(APIView):
     def get(self, request):
         return Response({
             "emergency_types": [
-                {"code": code, "label": label} for code, label in EmergencyRequest.EMERGENCY_TYPES
+                {"code": code, "label": label} for code, label in EmergencyRequest.Category.choices
             ],
             "severity_levels": [
-                {"code": code, "label": label} for code, label in EmergencyRequest.SEVERITY_LEVELS
+                {"code": code, "label": label} for code, label in EmergencyRequest.Severity.choices
             ],
             "statuses": [
-                {"code": code, "label": label} for code, label in EmergencyRequest.STATUS_CHOICES
+                {"code": code, "label": label} for code, label in EmergencyRequest.Status.choices
+            ],
+            "reporter_types": [
+                {"code": code, "label": label} for code, label in EmergencyRequest.Reporter.choices
             ]
         }, status=status.HTTP_200_OK)

@@ -125,8 +125,8 @@ OPENAPI_SPEC = {
                     "description": {"type": "string", "example": "Water level rising rapidly inside residential houses. 4 families trapped."},
                     "emergency_type": {
                         "type": "string",
-                        "enum": ["MEDICAL", "FIRE", "FLOOD", "ACCIDENT", "RESCUE", "OTHER"],
-                        "example": "FLOOD"
+                        "enum": ["MEDICAL", "FLOOD_RESCUE", "FOOD_WATER", "SHELTER_SUPPLIES", "FIRE", "ACCIDENT", "OTHER"],
+                        "example": "FLOOD_RESCUE"
                     },
                     "severity": {
                         "type": "string",

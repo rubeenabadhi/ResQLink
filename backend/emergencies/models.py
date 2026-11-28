@@ -15,58 +15,62 @@ def generate_guest_token():
     return secrets.token_urlsafe(32)
 
 
+# ==========================================
+# Enums using Django models.TextChoices
+# ==========================================
+
+class EmergencyCategory(models.TextChoices):
+    """
+    Emergency categories aligned with Figma UI designs:
+    - Medical Assistance
+    - Flood & Rescue
+    - Food & Water
+    - Shelter & Supplies
+    Plus critical operational types (Fire, Accident, Other).
+    """
+    MEDICAL = 'MEDICAL', 'Medical Assistance'
+    FLOOD_RESCUE = 'FLOOD_RESCUE', 'Flood & Rescue'
+    FOOD_WATER = 'FOOD_WATER', 'Food & Water'
+    SHELTER_SUPPLIES = 'SHELTER_SUPPLIES', 'Shelter & Supplies'
+    FIRE = 'FIRE', 'Fire Outbreak'
+    ACCIDENT = 'ACCIDENT', 'Traffic / Road Accident'
+    FLOOD = 'FLOOD', 'Flood / Water Disaster'
+    RESCUE = 'RESCUE', 'Search & Rescue'
+    OTHER = 'OTHER', 'Other Emergency'
+
+
+class SeverityLevel(models.TextChoices):
+    LOW = 'LOW', 'Low'
+    MEDIUM = 'MEDIUM', 'Medium'
+    HIGH = 'HIGH', 'High'
+    CRITICAL = 'CRITICAL', 'Critical'
+
+
+class EmergencyStatus(models.TextChoices):
+    """
+    Emergency lifecycle status enum:
+    REPORTED -> VERIFIED / ACKNOWLEDGED -> ASSIGNED -> IN_PROGRESS -> RESOLVED / CANCELLED
+    """
+    REPORTED = 'REPORTED', 'Reported'
+    VERIFIED = 'VERIFIED', 'Verified'
+    ACKNOWLEDGED = 'ACKNOWLEDGED', 'Acknowledged'
+    ASSIGNED = 'ASSIGNED', 'Assigned'
+    IN_PROGRESS = 'IN_PROGRESS', 'In Progress'
+    RESOLVED = 'RESOLVED', 'Resolved'
+    CANCELLED = 'CANCELLED', 'Cancelled'
+
+
+class ReporterType(models.TextChoices):
+    CITIZEN = 'CITIZEN', 'Registered Citizen'
+    GUEST = 'GUEST', 'Guest Anonymous/Unregistered'
+
+
 class EmergencyRequest(models.Model):
-    TYPE_MEDICAL = 'MEDICAL'
-    TYPE_FIRE = 'FIRE'
-    TYPE_FLOOD = 'FLOOD'
-    TYPE_ACCIDENT = 'ACCIDENT'
-    TYPE_RESCUE = 'RESCUE'
-    TYPE_OTHER = 'OTHER'
-
-    EMERGENCY_TYPES = [
-        (TYPE_MEDICAL, 'Medical Emergency'),
-        (TYPE_FIRE, 'Fire Outbreak'),
-        (TYPE_FLOOD, 'Flood / Water Disaster'),
-        (TYPE_ACCIDENT, 'Traffic / Physical Accident'),
-        (TYPE_RESCUE, 'Search & Rescue'),
-        (TYPE_OTHER, 'Other Emergency'),
-    ]
-
-    SEVERITY_LOW = 'LOW'
-    SEVERITY_MEDIUM = 'MEDIUM'
-    SEVERITY_HIGH = 'HIGH'
-    SEVERITY_CRITICAL = 'CRITICAL'
-
-    SEVERITY_LEVELS = [
-        (SEVERITY_LOW, 'Low'),
-        (SEVERITY_MEDIUM, 'Medium'),
-        (SEVERITY_HIGH, 'High'),
-        (SEVERITY_CRITICAL, 'Critical'),
-    ]
-
-    STATUS_REPORTED = 'REPORTED'
-    STATUS_ACKNOWLEDGED = 'ACKNOWLEDGED'
-    STATUS_ASSIGNED = 'ASSIGNED'
-    STATUS_IN_PROGRESS = 'IN_PROGRESS'
-    STATUS_RESOLVED = 'RESOLVED'
-    STATUS_CANCELLED = 'CANCELLED'
-
-    STATUS_CHOICES = [
-        (STATUS_REPORTED, 'Reported'),
-        (STATUS_ACKNOWLEDGED, 'Acknowledged'),
-        (STATUS_ASSIGNED, 'Assigned'),
-        (STATUS_IN_PROGRESS, 'In Progress'),
-        (STATUS_RESOLVED, 'Resolved'),
-        (STATUS_CANCELLED, 'Cancelled'),
-    ]
-
-    REPORTER_CITIZEN = 'CITIZEN'
-    REPORTER_GUEST = 'GUEST'
-
-    REPORTER_TYPES = [
-        (REPORTER_CITIZEN, 'Registered Citizen'),
-        (REPORTER_GUEST, 'Guest Anonymous/Unregistered'),
-    ]
+    # Enums exposed on model class
+    Category = EmergencyCategory
+    Severity = SeverityLevel
+    Status = EmergencyStatus
+    Reporter = ReporterType
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tracking_id = models.CharField(max_length=32, unique=True, db_index=True, default=generate_tracking_id)
@@ -79,13 +83,33 @@ class EmergencyRequest(models.Model):
         blank=True,
         related_name='emergency_requests'
     )
-    reporter_type = models.CharField(max_length=20, choices=REPORTER_TYPES, default=REPORTER_CITIZEN)
+    reporter_type = models.CharField(
+        max_length=20,
+        choices=ReporterType.choices,
+        default=ReporterType.CITIZEN,
+        db_index=True
+    )
     reporter_name = models.CharField(max_length=150)
     reporter_phone = models.CharField(max_length=25)
 
-    emergency_type = models.CharField(max_length=30, choices=EMERGENCY_TYPES, default=TYPE_OTHER)
-    severity = models.CharField(max_length=20, choices=SEVERITY_LEVELS, default=SEVERITY_MEDIUM)
-    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default=STATUS_REPORTED)
+    emergency_type = models.CharField(
+        max_length=30,
+        choices=EmergencyCategory.choices,
+        default=EmergencyCategory.OTHER,
+        db_index=True
+    )
+    severity = models.CharField(
+        max_length=20,
+        choices=SeverityLevel.choices,
+        default=SeverityLevel.MEDIUM,
+        db_index=True
+    )
+    status = models.CharField(
+        max_length=30,
+        choices=EmergencyStatus.choices,
+        default=EmergencyStatus.REPORTED,
+        db_index=True
+    )
 
     title = models.CharField(max_length=200)
     description = models.TextField()
@@ -99,8 +123,25 @@ class EmergencyRequest(models.Model):
     requires_fire_service = models.BooleanField(default=False)
     requires_police = models.BooleanField(default=False)
 
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # Backward compatibility aliases
+    STATUS_REPORTED = EmergencyStatus.REPORTED
+    STATUS_VERIFIED = EmergencyStatus.VERIFIED
+    STATUS_ACKNOWLEDGED = EmergencyStatus.ACKNOWLEDGED
+    STATUS_ASSIGNED = EmergencyStatus.ASSIGNED
+    STATUS_IN_PROGRESS = EmergencyStatus.IN_PROGRESS
+    STATUS_RESOLVED = EmergencyStatus.RESOLVED
+    STATUS_CANCELLED = EmergencyStatus.CANCELLED
+    STATUS_CHOICES = EmergencyStatus.choices
+
+    REPORTER_CITIZEN = ReporterType.CITIZEN
+    REPORTER_GUEST = ReporterType.GUEST
+    REPORTER_TYPES = ReporterType.choices
+
+    EMERGENCY_TYPES = EmergencyCategory.choices
+    SEVERITY_LEVELS = SeverityLevel.choices
 
     class Meta:
         ordering = ['-created_at']
@@ -116,7 +157,7 @@ class EmergencyStatusUpdate(models.Model):
         on_delete=models.CASCADE,
         related_name='status_history'
     )
-    status = models.CharField(max_length=30, choices=EmergencyRequest.STATUS_CHOICES)
+    status = models.CharField(max_length=30, choices=EmergencyStatus.choices)
     notes = models.TextField(blank=True, null=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

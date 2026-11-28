@@ -43,6 +43,7 @@ def encode_jwt(payload: Dict[str, Any], secret: str = None) -> str:
 def decode_jwt(token: str, secret: str = None) -> Dict[str, Any]:
     if secret is None:
         secret = settings.SECRET_KEY
+    token = token.strip()
     parts = token.split('.')
     if len(parts) != 3:
         raise AuthenticationFailed("Invalid token structure.")
@@ -97,20 +98,34 @@ class JWTAuthentication(BaseAuthentication):
     keyword = 'Bearer'
 
     def authenticate(self, request) -> Tuple[Any, Dict[str, Any]]:
-        auth = get_authorization_header(request).split()
-
-        if not auth or auth[0].lower() != self.keyword.lower().encode():
+        auth_bytes = get_authorization_header(request)
+        if not auth_bytes:
             return None
 
-        if len(auth) == 1:
-            raise AuthenticationFailed("Invalid Authorization header. No credentials provided.")
-        elif len(auth) > 2:
-            raise AuthenticationFailed("Invalid Authorization header. Token string should not contain spaces.")
-
         try:
-            token = auth[1].decode('utf-8')
+            auth_str = auth_bytes.decode('utf-8').strip().strip('"\'')
         except UnicodeError:
             raise AuthenticationFailed("Invalid token encoding.")
+
+        if not auth_str:
+            return None
+
+        parts = auth_str.split()
+        token = None
+
+        if len(parts) == 1:
+            token = parts[0]
+        else:
+            # Tolerant parsing: removes redundant prefixes ('Bearer', 'jwt')
+            # Handles Swagger UI double-prefixing: 'Bearer Bearer <token>'
+            clean_parts = [p for p in parts if p.lower() not in ('bearer', 'jwt')]
+            if clean_parts:
+                token = clean_parts[-1]
+            else:
+                raise AuthenticationFailed("Invalid Authorization header.")
+
+        if not token or token.count('.') != 2:
+            return None
 
         payload = decode_jwt(token)
         if payload.get('token_type') != 'access':

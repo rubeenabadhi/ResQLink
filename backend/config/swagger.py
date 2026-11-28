@@ -81,7 +81,7 @@ OPENAPI_SPEC = {
                 "type": "http",
                 "scheme": "bearer",
                 "bearerFormat": "JWT",
-                "description": "Enter your JWT Access Token obtained from `/api/accounts/login/`"
+                "description": "Enter the JWT access token obtained from /api/accounts/login/"
             }
         },
         "schemas": {

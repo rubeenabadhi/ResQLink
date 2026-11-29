@@ -119,6 +119,39 @@ OPENAPI_SPEC = {
                     "experience_notes": {"type": "string", "example": "Active in 2018 Kerala flood rescue operations."}
                 }
             },
+            "VerifyEmailOTP": {
+                "type": "object",
+                "required": ["email", "otp"],
+                "properties": {
+                    "email": {"type": "string", "format": "email", "example": "rahul@example.com"},
+                    "otp": {"type": "string", "example": "123456"}
+                }
+            },
+            "ResendOTP": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                    "email": {"type": "string", "format": "email", "example": "rahul@example.com"},
+                    "purpose": {"type": "string", "enum": ["REGISTRATION", "PASSWORD_RESET"], "example": "REGISTRATION"}
+                }
+            },
+            "ForgotPasswordRequest": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                    "email": {"type": "string", "format": "email", "example": "rahul@example.com"}
+                }
+            },
+            "ResetPasswordWithOTP": {
+                "type": "object",
+                "required": ["email", "otp", "new_password", "confirm_password"],
+                "properties": {
+                    "email": {"type": "string", "format": "email", "example": "rahul@example.com"},
+                    "otp": {"type": "string", "example": "123456"},
+                    "new_password": {"type": "string", "format": "password", "minLength": 8, "example": "NewSecurePass123!"},
+                    "confirm_password": {"type": "string", "format": "password", "example": "NewSecurePass123!"}
+                }
+            },
             "UserLogin": {
                 "type": "object",
                 "required": ["username", "password"],
@@ -265,6 +298,64 @@ OPENAPI_SPEC = {
                 "responses": {
                     "200": {"description": "System statistics"},
                     "403": {"description": "Admin role required"}
+                }
+            }
+        },
+        "/api/accounts/verify-email-otp/": {
+            "post": {
+                "tags": ["Email OTP Verification"],
+                "summary": "Verify Registration OTP",
+                "description": "Validates 6-digit email OTP and returns access & refresh tokens.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VerifyEmailOTP"}}}
+                },
+                "responses": {
+                    "200": {"description": "Email verified, tokens returned"},
+                    "400": {"description": "Invalid or expired OTP"}
+                }
+            }
+        },
+        "/api/accounts/resend-otp/": {
+            "post": {
+                "tags": ["Email OTP Verification"],
+                "summary": "Resend 6-Digit OTP",
+                "description": "Sends a fresh 6-digit OTP code to user's email.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResendOTP"}}}
+                },
+                "responses": {
+                    "200": {"description": "OTP resent"}
+                }
+            }
+        },
+        "/api/accounts/forgot-password/": {
+            "post": {
+                "tags": ["Password Reset"],
+                "summary": "Request Password Reset OTP",
+                "description": "Sends a 6-digit password reset OTP to user's email.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ForgotPasswordRequest"}}}
+                },
+                "responses": {
+                    "200": {"description": "Reset OTP sent if account exists"}
+                }
+            }
+        },
+        "/api/accounts/reset-password/": {
+            "post": {
+                "tags": ["Password Reset"],
+                "summary": "Reset Password with OTP",
+                "description": "Sets a new password after verifying the 6-digit OTP.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResetPasswordWithOTP"}}}
+                },
+                "responses": {
+                    "200": {"description": "Password reset successfully"},
+                    "400": {"description": "Invalid OTP or validation error"}
                 }
             }
         },

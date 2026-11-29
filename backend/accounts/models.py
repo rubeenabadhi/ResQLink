@@ -1,6 +1,7 @@
 import uuid
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
+from django.utils import timezone
 
 
 class UserRole(models.TextChoices):
@@ -27,6 +28,7 @@ class CustomUserManager(BaseUserManager):
         extra_fields.setdefault('is_superuser', True)
         extra_fields.setdefault('role', UserRole.ADMIN)
         extra_fields.setdefault('is_verified', True)
+        extra_fields.setdefault('is_email_verified', True)
 
         if extra_fields.get('is_staff') is not True:
             raise ValueError('Superuser must have is_staff=True.')
@@ -77,7 +79,11 @@ class CustomUser(AbstractUser):
         help_text="Volunteer active availability toggle"
     )
 
-    # Verification flag (Volunteers require Admin/Coordinator verification)
+    # Email & Admin Verification flags
+    is_email_verified = models.BooleanField(
+        default=False,
+        help_text="Verified via 6-digit Email OTP"
+    )
     is_verified = models.BooleanField(
         default=False,
         help_text="Verified by Coordinator / Admin"
@@ -94,3 +100,30 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return f"{self.username} [{self.get_role_display()}]"
+
+
+class EmailOTP(models.Model):
+    PURPOSE_REGISTRATION = 'REGISTRATION'
+    PURPOSE_PASSWORD_RESET = 'PASSWORD_RESET'
+
+    PURPOSE_CHOICES = [
+        (PURPOSE_REGISTRATION, 'Registration Verification'),
+        (PURPOSE_PASSWORD_RESET, 'Password Reset'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(db_index=True)
+    otp = models.CharField(max_length=6)
+    purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES, default=PURPOSE_REGISTRATION)
+    is_verified = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def is_expired(self):
+        return timezone.now() > self.expires_at
+
+    def __str__(self):
+        return f"OTP for {self.email} ({self.purpose}) - Exp: {self.expires_at}"

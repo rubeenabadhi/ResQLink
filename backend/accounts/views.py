@@ -4,11 +4,16 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from .models import UserRole
+from .models import UserRole, EmailOTP
 from .permissions import IsAdminRole
+from .utils import create_and_send_otp
 from .serializers import (
     CitizenRegisterSerializer,
     VolunteerRegisterSerializer,
+    VerifyEmailOTPSerializer,
+    ResendOTPSerializer,
+    ForgotPasswordRequestSerializer,
+    ResetPasswordWithOTPSerializer,
     LoginSerializer,
     RefreshTokenSerializer,
     UserProfileSerializer,
@@ -22,6 +27,7 @@ User = get_user_model()
 class RegisterCitizenView(APIView):
     """
     Register a new Citizen account (Tier 01 - Civilian).
+    Generates and sends a 6-digit Email OTP to verify the account.
     """
     permission_classes = [AllowAny]
 
@@ -30,7 +36,7 @@ class RegisterCitizenView(APIView):
         if serializer.is_valid():
             user = serializer.save()
             return Response({
-                "message": "Citizen registered successfully.",
+                "message": f"Registration successful. A 6-digit verification OTP has been sent to {user.email}.",
                 "user": UserSummarySerializer(user).data
             }, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -39,8 +45,7 @@ class RegisterCitizenView(APIView):
 class RegisterVolunteerView(APIView):
     """
     Register a new Volunteer account (Tier 02 - Active Ops).
-    Requires skills, phone number, and optional vehicle capacity.
-    Account remains unverified until approved by Coordinator/Admin.
+    Generates and sends a 6-digit Email OTP to verify the email address.
     """
     permission_classes = [AllowAny]
 
@@ -49,20 +54,83 @@ class RegisterVolunteerView(APIView):
         if serializer.is_valid():
             user = serializer.save()
             return Response({
-                "message": "Volunteer registered successfully. Your account is pending Coordinator/Admin verification.",
+                "message": f"Volunteer registered successfully. A 6-digit OTP has been sent to {user.email}.",
                 "user": UserSummarySerializer(user).data
             }, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-# Backward-compatible alias
 RegisterView = RegisterCitizenView
+
+
+class VerifyEmailOTPView(APIView):
+    """
+    Verify 6-digit email OTP after registration.
+    On successful verification, returns JWT access and refresh tokens for automatic login.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = VerifyEmailOTPSerializer(data=request.data)
+        if serializer.is_valid():
+            return Response(serializer.validated_data, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ResendOTPView(APIView):
+    """
+    Resend a fresh 6-digit OTP to the specified email address.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ResendOTPSerializer(data=request.data)
+        if serializer.is_valid():
+            email = serializer.validated_data['email']
+            purpose = serializer.validated_data.get('purpose', EmailOTP.PURPOSE_REGISTRATION)
+            create_and_send_otp(email, purpose=purpose)
+            return Response({
+                "message": f"A new OTP has been sent to {email}."
+            }, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ForgotPasswordView(APIView):
+    """
+    Request password reset OTP via email.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ForgotPasswordRequestSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.validated_data['user']
+            create_and_send_otp(user.email, purpose=EmailOTP.PURPOSE_PASSWORD_RESET)
+            return Response({
+                "message": f"Password reset code sent to {user.email}."
+            }, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ResetPasswordView(APIView):
+    """
+    Reset password using 6-digit OTP code received in email.
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ResetPasswordWithOTPSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response({
+                "message": "Password reset successfully. You can now login with your new password."
+            }, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 class LoginView(APIView):
     """
     Unified login for Citizens, Volunteers, and Admins.
-    Returns JWT access and refresh tokens along with role and verification status.
     """
     permission_classes = [AllowAny]
 
@@ -74,9 +142,6 @@ class LoginView(APIView):
 
 
 class RefreshTokenView(APIView):
-    """
-    Refresh expired access token with valid refresh token.
-    """
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -87,9 +152,6 @@ class RefreshTokenView(APIView):
 
 
 class UserProfileView(APIView):
-    """
-    Get or update profile of the authenticated user (Citizen, Volunteer, or Admin).
-    """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -125,14 +187,10 @@ class LogoutView(APIView):
 
 
 # ============================================================================
-# Admin / Coordinator Endpoints
+# Admin Endpoints
 # ============================================================================
 
 class AdminVolunteerListView(APIView):
-    """
-    List all volunteers for Admin/Coordinator review.
-    Filterable by verification status: ?status=pending or ?status=verified
-    """
     permission_classes = [IsAdminRole]
 
     def get(self, request):
@@ -152,9 +210,6 @@ class AdminVolunteerListView(APIView):
 
 
 class AdminVerifyVolunteerView(APIView):
-    """
-    Admin verifies and activates a volunteer account.
-    """
     permission_classes = [IsAdminRole]
 
     def post(self, request, pk):
@@ -168,9 +223,6 @@ class AdminVerifyVolunteerView(APIView):
 
 
 class AdminDashboardStatsView(APIView):
-    """
-    Admin system metrics overview.
-    """
     permission_classes = [IsAdminRole]
 
     def get(self, request):

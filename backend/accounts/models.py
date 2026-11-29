@@ -1,5 +1,5 @@
 import uuid
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 
 
@@ -7,11 +7,36 @@ class UserRole(models.TextChoices):
     CITIZEN = 'CITIZEN', 'Citizen'
     VOLUNTEER = 'VOLUNTEER', 'Volunteer'
     ADMIN = 'ADMIN', 'Admin'
-    GUEST = 'GUEST', 'Guest'
+
+
+class CustomUserManager(BaseUserManager):
+    def create_user(self, username, email=None, password=None, **extra_fields):
+        if not username:
+            raise ValueError("The Username field must be set")
+        email = self.normalize_email(email)
+        user = self.model(username=username, email=email, **extra_fields)
+        if password:
+            user.set_password(password)
+        else:
+            user.set_unusable_password()
+        user.save(using=self._db)
+        return user
+
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        extra_fields.setdefault('is_staff', True)
+        extra_fields.setdefault('is_superuser', True)
+        extra_fields.setdefault('role', UserRole.ADMIN)
+        extra_fields.setdefault('is_verified', True)
+
+        if extra_fields.get('is_staff') is not True:
+            raise ValueError('Superuser must have is_staff=True.')
+        if extra_fields.get('is_superuser') is not True:
+            raise ValueError('Superuser must have is_superuser=True.')
+
+        return self.create_user(username, email, password, **extra_fields)
 
 
 class CustomUser(AbstractUser):
-    # Role choices mapped from UserRole enum
     Role = UserRole
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -24,17 +49,48 @@ class CustomUser(AbstractUser):
     phone_number = models.CharField(max_length=20, blank=True, null=True)
     address = models.TextField(blank=True, null=True)
     city = models.CharField(max_length=100, blank=True, null=True)
+
+    # Emergency Contact
     emergency_contact_name = models.CharField(max_length=150, blank=True, null=True)
     emergency_contact_phone = models.CharField(max_length=20, blank=True, null=True)
-    is_verified = models.BooleanField(default=False)
+
+    # Volunteer specific fields
+    skills = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text="Skills/Specializations (e.g., Medical, Water Rescue, Swimming, First Aid, Driving)"
+    )
+    vehicle_type = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        help_text="Vehicle capacity (e.g., None, Bike, Car, 4x4 Jeep, Boat)"
+    )
+    experience_notes = models.TextField(
+        blank=True,
+        null=True,
+        help_text="Brief introduction, physical readiness, past rescue experience"
+    )
+    is_available = models.BooleanField(
+        default=True,
+        help_text="Volunteer active availability toggle"
+    )
+
+    # Verification flag (Volunteers require Admin/Coordinator verification)
+    is_verified = models.BooleanField(
+        default=False,
+        help_text="Verified by Coordinator / Admin"
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    # Backward compatibility attributes
+    objects = CustomUserManager()
+
     ROLE_CITIZEN = UserRole.CITIZEN
     ROLE_VOLUNTEER = UserRole.VOLUNTEER
     ROLE_ADMIN = UserRole.ADMIN
-    ROLE_GUEST = UserRole.GUEST
 
     def __str__(self):
-        return f"{self.username} ({self.get_role_display()})"
+        return f"{self.username} [{self.get_role_display()}]"

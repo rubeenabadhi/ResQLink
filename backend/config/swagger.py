@@ -85,7 +85,7 @@ OPENAPI_SPEC = {
             }
         },
         "schemas": {
-            "UserRegistration": {
+            "CitizenRegistration": {
                 "type": "object",
                 "required": ["username", "email", "password", "confirm_password"],
                 "properties": {
@@ -100,6 +100,23 @@ OPENAPI_SPEC = {
                     "city": {"type": "string", "example": "Kochi"},
                     "emergency_contact_name": {"type": "string", "example": "Anil Nair"},
                     "emergency_contact_phone": {"type": "string", "example": "+919876543299"}
+                }
+            },
+            "VolunteerRegistration": {
+                "type": "object",
+                "required": ["username", "email", "password", "confirm_password", "phone_number", "skills"],
+                "properties": {
+                    "username": {"type": "string", "example": "vineeth_rescue"},
+                    "email": {"type": "string", "format": "email", "example": "vineeth@example.com"},
+                    "password": {"type": "string", "format": "password", "minLength": 8, "example": "VolunteerPass123!"},
+                    "confirm_password": {"type": "string", "format": "password", "example": "VolunteerPass123!"},
+                    "first_name": {"type": "string", "example": "Vineeth"},
+                    "last_name": {"type": "string", "example": "S"},
+                    "phone_number": {"type": "string", "example": "+919847001122"},
+                    "city": {"type": "string", "example": "Aluva"},
+                    "skills": {"type": "string", "example": "Water Rescue, First Aid, Swimming"},
+                    "vehicle_type": {"type": "string", "example": "Boat, 4x4 Jeep"},
+                    "experience_notes": {"type": "string", "example": "Active in 2018 Kerala flood rescue operations."}
                 }
             },
             "UserLogin": {
@@ -182,18 +199,72 @@ OPENAPI_SPEC = {
         }
     },
     "paths": {
-        "/api/accounts/register/": {
+        "/api/accounts/register/citizen/": {
             "post": {
-                "tags": ["Authentication"],
-                "summary": "Citizen Registration",
+                "tags": ["Authentication - Citizen"],
+                "summary": "Citizen Registration (Tier 01)",
                 "description": "Registers a new Citizen with email, username, phone and password.",
                 "requestBody": {
                     "required": True,
-                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserRegistration"}}}
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CitizenRegistration"}}}
                 },
                 "responses": {
-                    "201": {"description": "Registration successful"},
+                    "201": {"description": "Citizen registration successful"},
                     "400": {"description": "Validation error"}
+                }
+            }
+        },
+        "/api/accounts/register/volunteer/": {
+            "post": {
+                "tags": ["Authentication - Volunteer"],
+                "summary": "Volunteer Registration (Tier 02 - Active Ops)",
+                "description": "Registers a volunteer with skills (Medical, Water rescue, etc.), vehicle details, and emergency experience.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VolunteerRegistration"}}}
+                },
+                "responses": {
+                    "201": {"description": "Volunteer registered, status pending admin verification"},
+                    "400": {"description": "Validation error"}
+                }
+            }
+        },
+        "/api/accounts/admin/volunteers/": {
+            "get": {
+                "tags": ["Superuser / Admin"],
+                "summary": "List Volunteers for Verification",
+                "description": "Admin review of registered volunteers. Filter by ?status=pending or ?status=verified.",
+                "security": [{"BearerAuth": []}],
+                "responses": {
+                    "200": {"description": "Volunteers list"},
+                    "403": {"description": "Admin role required"}
+                }
+            }
+        },
+        "/api/accounts/admin/volunteers/{id}/verify/": {
+            "post": {
+                "tags": ["Superuser / Admin"],
+                "summary": "Verify and Approve Volunteer",
+                "description": "Admin verifies a volunteer, granting them active response permissions.",
+                "security": [{"BearerAuth": []}],
+                "parameters": [
+                    {"name": "id", "in": "path", "required": True, "schema": {"type": "string", "format": "uuid"}}
+                ],
+                "responses": {
+                    "200": {"description": "Volunteer verified successfully"},
+                    "403": {"description": "Admin role required"}
+                }
+            }
+        },
+        "/api/accounts/admin/stats/": {
+            "get": {
+                "tags": ["Superuser / Admin"],
+                "summary": "System Overview Metrics",
+                "description": "Returns counts of citizens, active/pending volunteers, and emergency incidents.",
+                "security": [{"BearerAuth": []}],
+                "responses": {
+                    "200": {"description": "System statistics"},
+                    "403": {"description": "Admin role required"}
                 }
             }
         },

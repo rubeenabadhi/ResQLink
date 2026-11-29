@@ -1,19 +1,26 @@
+import time
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework import serializers
 from .jwt_auth import decode_jwt, generate_tokens_for_user, encode_jwt
-import time
-from django.conf import settings
+from .models import UserRole
 
 User = get_user_model()
 
 
 class UserSummarySerializer(serializers.ModelSerializer):
+    role_display = serializers.CharField(source='get_role_display', read_only=True)
+
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'role', 'phone_number', 'city', 'is_verified']
+        fields = [
+            'id', 'username', 'email', 'first_name', 'last_name',
+            'role', 'role_display', 'phone_number', 'city',
+            'skills', 'vehicle_type', 'is_available', 'is_verified'
+        ]
 
 
-class RegisterSerializer(serializers.ModelSerializer):
+class CitizenRegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
     confirm_password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
 
@@ -34,10 +41,48 @@ class RegisterSerializer(serializers.ModelSerializer):
         validated_data.pop('confirm_password')
         password = validated_data.pop('password')
         user = User(**validated_data)
-        user.role = User.ROLE_CITIZEN
+        user.role = UserRole.CITIZEN
+        user.is_verified = True  # Citizens can report immediately
         user.set_password(password)
         user.save()
         return user
+
+
+class VolunteerRegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
+    confirm_password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
+
+    class Meta:
+        model = User
+        fields = [
+            'username', 'email', 'password', 'confirm_password',
+            'first_name', 'last_name', 'phone_number', 'address', 'city',
+            'emergency_contact_name', 'emergency_contact_phone',
+            'skills', 'vehicle_type', 'experience_notes'
+        ]
+        extra_kwargs = {
+            'skills': {'required': True},
+            'phone_number': {'required': True}
+        }
+
+    def validate(self, attrs):
+        if attrs.get('password') != attrs.get('confirm_password'):
+            raise serializers.ValidationError({"confirm_password": "Passwords do not match."})
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop('confirm_password')
+        password = validated_data.pop('password')
+        user = User(**validated_data)
+        user.role = UserRole.VOLUNTEER
+        user.is_verified = False  # Requires Admin/Coordinator approval
+        user.set_password(password)
+        user.save()
+        return user
+
+
+# Backward-compatible alias
+RegisterSerializer = CitizenRegisterSerializer
 
 
 class LoginSerializer(serializers.Serializer):
@@ -91,7 +136,6 @@ class RefreshTokenSerializer(serializers.Serializer):
         if not user.is_active:
             raise serializers.ValidationError({"refresh": "User account is disabled."})
 
-        # Generate new access token
         now = int(time.time())
         access_lifetime = getattr(settings, 'JWT_ACCESS_TOKEN_LIFETIME_SECONDS', 60 * 60)
         new_access_payload = {
@@ -110,12 +154,21 @@ class RefreshTokenSerializer(serializers.Serializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
+    role_display = serializers.CharField(source='get_role_display', read_only=True)
+
     class Meta:
         model = User
         fields = [
             'id', 'username', 'email', 'first_name', 'last_name',
-            'role', 'phone_number', 'address', 'city',
+            'role', 'role_display', 'phone_number', 'address', 'city',
             'emergency_contact_name', 'emergency_contact_phone',
+            'skills', 'vehicle_type', 'experience_notes', 'is_available',
             'is_verified', 'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'username', 'role', 'is_verified', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'username', 'role', 'role_display', 'is_verified', 'created_at', 'updated_at']
+
+
+class VolunteerVerificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'phone_number', 'skills', 'vehicle_type', 'is_verified']

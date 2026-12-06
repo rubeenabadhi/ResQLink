@@ -46,7 +46,7 @@ class EmergencyReportingTests(TestCase):
         payload = {
             "title": "Severe flooding near residential area",
             "description": "Flood water entering ground floor, need boat rescue.",
-            "emergency_type": "FLOOD_RESCUE",
+            "emergency_type": "FLOOD",
             "severity": "CRITICAL",
             "latitude": 10.0158,
             "longitude": 76.3418,

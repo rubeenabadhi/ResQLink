@@ -7,7 +7,7 @@ SWAGGER_UI_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ResQNet API - Interactive Swagger Docs</title>
+  <title>ResQLink API - Interactive Swagger Docs</title>
   <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.11.0/swagger-ui.css" />
   <style>
     body { margin: 0; background: #fafafa; font-family: sans-serif; }
@@ -20,7 +20,7 @@ SWAGGER_UI_HTML = """<!DOCTYPE html>
 </head>
 <body>
 <div class="header-banner">
-  <h1>🚨 ResQNet Emergency Response API</h1>
+  <h1>🚨 ResQLink Emergency Response API</h1>
   <span>Week 1: Authentication & Emergency Reporting</span>
 </div>
 <div id="swagger-ui"></div>
@@ -51,7 +51,7 @@ window.onload = function() {
 REDOC_HTML = """<!DOCTYPE html>
 <html>
   <head>
-    <title>ResQNet API Reference (ReDoc)</title>
+    <title>ResQLink API Reference (ReDoc)</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link href="https://fonts.googleapis.com/css?family=Montserrat:300,400,700|Roboto:300,400,700" rel="stylesheet">
@@ -67,8 +67,8 @@ REDOC_HTML = """<!DOCTYPE html>
 OPENAPI_SPEC = {
     "openapi": "3.0.3",
     "info": {
-        "title": "ResQNet Emergency Response Platform API",
-        "description": "API documentation for ResQNet Week 1: User Authentication, Citizen & Guest Emergency Reporting, and Secure Emergency Tracking.",
+        "title": "ResQLink Emergency Response Platform API",
+        "description": "API documentation for ResQLink Week 1: User Authentication, Citizen & Guest Emergency Reporting, and Secure Emergency Tracking.",
         "version": "1.0.0"
     },
     "servers": [
@@ -359,6 +359,26 @@ OPENAPI_SPEC = {
                 }
             }
         },
+        "/api/accounts/google/": {
+            "post": {
+                "tags": ["Authentication"],
+                "summary": "Google OAuth Sign-in for Citizens",
+                "description": "Send the OAuth access token from Google's sign-in popup. The server verifies it with Google (issued for our client id, email verified) and signs in or registers the Citizen. Admin accounts cannot use Google sign-in.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "required": ["access_token"],
+                        "properties": {
+                            "access_token": {"type": "string", "description": "Google OAuth access token"}
+                        }
+                    }}}
+                },
+                "responses": {
+                    "200": {"description": "Authenticated successfully, returns JWT tokens and user"}
+                }
+            }
+        },
         "/api/accounts/login/": {
             "post": {
                 "tags": ["Authentication"],
@@ -503,10 +523,57 @@ OPENAPI_SPEC = {
         "/api/emergencies/meta/": {
             "get": {
                 "tags": ["Metadata"],
-                "summary": "Get Emergency Types & Severity Levels",
-                "description": "Fetches standard dropdown choices for emergency forms.",
+                "summary": "Get Emergency Categories & Severity Levels",
+                "description": "Active emergency categories (managed by the Admin in the database) plus severity levels and statuses for the report form.",
                 "responses": {
                     "200": {"description": "Choices list"}
+                }
+            }
+        },
+        "/api/emergencies/ai-assist/": {
+            "post": {
+                "tags": ["Emergencies"],
+                "summary": "AI suggestion for the report form (advisory only)",
+                "description": "Suggests a category, severity and needed services from the situation text. Saves nothing. Rate limited to 20 requests/minute per IP. Uses a built-in rules engine, and an optional free LLM when GROQ_API_KEY is configured.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "required": ["description"],
+                        "properties": {
+                            "description": {"type": "string", "minLength": 10, "example": "Flood water entering the house, children trapped upstairs"},
+                            "people": {"type": "integer", "example": 4}
+                        }
+                    }}}
+                },
+                "responses": {
+                    "200": {"description": "category, severity, needs_ambulance, needs_fire_service, needs_police, suggested_resources, summary, safety_tips, source (rules|llm)"},
+                    "400": {"description": "Description too short"},
+                    "429": {"description": "Too many requests"}
+                }
+            }
+        },
+        "/api/emergencies/media/": {
+            "post": {
+                "tags": ["Emergencies"],
+                "summary": "Attach photos to a report (max 3, JPG/PNG/WEBP, 5 MB each)",
+                "description": "multipart/form-data. The owning citizen (Bearer token) or a guest holding the report's tracking token may upload. Anyone else receives 404. Files are stored privately.",
+                "requestBody": {
+                    "required": True,
+                    "content": {"multipart/form-data": {"schema": {
+                        "type": "object",
+                        "required": ["tracking_id", "images"],
+                        "properties": {
+                            "tracking_id": {"type": "string", "example": "EMG-20261202-A1B2C3"},
+                            "token": {"type": "string", "description": "Guest tracking token (guests only)"},
+                            "images": {"type": "array", "items": {"type": "string", "format": "binary"}}
+                        }
+                    }}}
+                },
+                "responses": {
+                    "201": {"description": "Photos attached"},
+                    "400": {"description": "Invalid or too many files"},
+                    "404": {"description": "Report not found or not yours"}
                 }
             }
         }

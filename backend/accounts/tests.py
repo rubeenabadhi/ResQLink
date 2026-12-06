@@ -115,7 +115,7 @@ class AccountsAuthTests(TestCase):
     def test_admin_volunteer_verification_flow(self):
         admin = User.objects.create_superuser(
             username="admin_user",
-            email="admin@resqnet.org",
+            email="admin@resqlink.org",
             password="AdminPassword123!"
         )
         self.assertEqual(admin.role, UserRole.ADMIN)

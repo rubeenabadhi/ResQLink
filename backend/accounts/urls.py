@@ -6,9 +6,12 @@ from .views import (
     ResendOTPView,
     ForgotPasswordView,
     ResetPasswordView,
+    GoogleAuthView,
     LoginView,
     RefreshTokenView,
     UserProfileView,
+    AvatarView,
+    ChangePasswordView,
     LogoutView,
     AdminVolunteerListView,
     AdminVerifyVolunteerView,
@@ -30,12 +33,15 @@ urlpatterns = [
     path('reset-password/', ResetPasswordView.as_view(), name='reset-password'),
 
     # Universal Login & Token Refresh
+    path('google/', GoogleAuthView.as_view(), name='google-auth'),
     path('login/', LoginView.as_view(), name='login'),
     path('token/', LoginView.as_view(), name='token_obtain_pair'),
     path('token/refresh/', RefreshTokenView.as_view(), name='token_refresh'),
 
     # User Profile
     path('profile/', UserProfileView.as_view(), name='profile'),
+    path('profile/avatar/', AvatarView.as_view(), name='profile-avatar'),
+    path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('logout/', LogoutView.as_view(), name='logout'),
 
     # Admin Endpoints

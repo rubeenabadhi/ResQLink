@@ -1,5 +1,7 @@
 import uuid
 import secrets
+from django.core.validators import RegexValidator
+from django.core.files.storage import FileSystemStorage
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
@@ -20,14 +22,7 @@ def generate_guest_token():
 # ==========================================
 
 class EmergencyCategory(models.TextChoices):
-    """
-    Emergency categories aligned with Figma UI designs:
-    - Medical Assistance
-    - Flood & Rescue
-    - Food & Water
-    - Shelter & Supplies
-    Plus critical operational types (Fire, Accident, Other).
-    """
+
     MEDICAL = 'MEDICAL', 'Medical Assistance'
     FLOOD_RESCUE = 'FLOOD_RESCUE', 'Flood & Rescue'
     FOOD_WATER = 'FOOD_WATER', 'Food & Water'
@@ -94,7 +89,6 @@ class EmergencyRequest(models.Model):
 
     emergency_type = models.CharField(
         max_length=30,
-        choices=EmergencyCategory.choices,
         default=EmergencyCategory.OTHER,
         db_index=True
     )
@@ -173,3 +167,59 @@ class EmergencyStatusUpdate(models.Model):
 
     def __str__(self):
         return f"{self.emergency.tracking_id}: {self.status} at {self.created_at}"
+
+
+
+class IncidentCategory(models.Model):
+    """
+    Admin-managed emergency categories. The Report Emergency page, the validation of submitted
+    reports and the AI suggestion rules all read from this table, so adding / hiding a category
+    needs no code change or redeploy 
+    """
+    code = models.CharField(
+        max_length=30, unique=True,
+        validators=[RegexValidator(r'^[A-Z][A-Z0-9_]{1,29}$', 'Use CAPITAL_LETTERS, digits and underscores only.')],
+        help_text='Stable machine code stored on reports, e.g. MEDICAL. Do not change after reports exist.'
+    )
+    name = models.CharField(max_length=80)
+    description = models.CharField(max_length=200, blank=True)
+    icon = models.CharField(max_length=30, default='AlertTriangle', help_text='lucide-react icon name, e.g. HeartPulse')
+    default_severity = models.CharField(max_length=20, choices=SeverityLevel.choices, default=SeverityLevel.MEDIUM)
+    is_active = models.BooleanField(default=True, help_text='Untick to hide from the report form (old reports keep their label).')
+    sort_order = models.PositiveSmallIntegerField(default=100)
+    keywords = models.TextField(blank=True, help_text='Comma-separated words/phrases the AI suggestion looks for (English or Malayalam).')
+    suggested_resources = models.TextField(blank=True, help_text='Comma-separated resources shown as a suggestion, e.g. First aid kits, Medical volunteers.')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['sort_order', 'name']
+        verbose_name_plural = 'incident categories'
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+    @staticmethod
+    def split(text):
+        return [p.strip() for p in (text or '').split(',') if p.strip()]
+
+
+def get_private_storage():
+    """Emergency photos live OUTSIDE the public /media/ folder: they are never served by a plain URL."""
+    return FileSystemStorage(location=settings.BASE_DIR / 'private_media')
+
+
+class EmergencyMedia(models.Model):
+    """A photo attached to an emergency report (max 3 per report, validated in the serializer)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    emergency = models.ForeignKey(EmergencyRequest, on_delete=models.CASCADE, related_name='media')
+    image = models.ImageField(storage=get_private_storage, upload_to='emergency/%Y/%m/')
+    content_type = models.CharField(max_length=40)
+    size_bytes = models.PositiveIntegerField()
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['uploaded_at']
+
+    def __str__(self):
+        return f"{self.emergency.tracking_id} photo {self.id}"

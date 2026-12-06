@@ -1,3 +1,5 @@
+# This is a JWT Authentication System for ResQLink
+# it creates and validates JWT tokens for users
 import base64
 import hashlib
 import hmac

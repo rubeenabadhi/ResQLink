@@ -1,7 +1,14 @@
 import uuid
 from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.conf import settings
+from django.core.files.storage import FileSystemStorage
 from django.db import models
 from django.utils import timezone
+
+
+def get_avatar_storage():
+    """Profile photos live OUTSIDE the public /media/ folder; they are only served to their owner."""
+    return FileSystemStorage(location=settings.BASE_DIR / 'private_media')
 
 
 class UserRole(models.TextChoices):
@@ -22,7 +29,8 @@ class CustomUserManager(BaseUserManager):
             user.set_unusable_password()
         user.save(using=self._db)
         return user
-
+    
+    
     def create_superuser(self, username, email=None, password=None, **extra_fields):
         extra_fields.setdefault('is_staff', True)
         extra_fields.setdefault('is_superuser', True)
@@ -51,6 +59,14 @@ class CustomUser(AbstractUser):
     phone_number = models.CharField(max_length=20, blank=True, null=True)
     address = models.TextField(blank=True, null=True)
     city = models.CharField(max_length=100, blank=True, null=True)
+    # Extra profile details shown on the My Profile page
+    date_of_birth = models.DateField(blank=True, null=True)
+    district = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=10, blank=True, null=True)
+
+    # Profile picture (private file, served only by an authenticated endpoint)
+    avatar = models.ImageField(storage=get_avatar_storage, upload_to='avatars/', blank=True, null=True)
 
     # Emergency Contact
     emergency_contact_name = models.CharField(max_length=150, blank=True, null=True)

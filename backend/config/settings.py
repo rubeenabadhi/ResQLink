@@ -4,6 +4,10 @@ from pathlib import Path
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Read backend/.env (next to manage.py) so GOOGLE_CLIENT_ID etc. work without exporting variables
+from dotenv import load_dotenv
+load_dotenv(BASE_DIR / '.env')
+
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-resqnet-week1-emergency-coordination-secret-key-2026')
 
@@ -122,6 +126,13 @@ REST_FRAMEWORK = {
 }
 
 # JWT Token Lifetime Settings
+# Google Sign-In: OAuth 2.0 Web client id from Google Cloud Console (free)
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '')
+
+# Optional free LLM layer for the emergency form AI suggestions (leave empty to use the built-in rules only)
+GROQ_API_KEY = os.environ.get('GROQ_API_KEY', '')
+GROQ_MODEL = os.environ.get('GROQ_MODEL', 'llama-3.1-8b-instant')
+
 JWT_ACCESS_TOKEN_LIFETIME_SECONDS = int(os.environ.get('JWT_ACCESS_LIFETIME', 3600))  # 1 hour
 JWT_REFRESH_TOKEN_LIFETIME_SECONDS = int(os.environ.get('JWT_REFRESH_LIFETIME', 604800))  # 7 days
 
@@ -138,7 +149,7 @@ EMAIL_PORT = int(os.environ.get('EMAIL_PORT', 587))
 EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 'yes')
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'ResQNet Emergency Network <no-reply@resqnet.org>')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'ResQLink Emergency Network <no-reply@resqlink.org>')
 
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = '/static/'

@@ -16,6 +16,7 @@ venv/
 staticfiles/
 media/
 db.sqlite3
+backend/private_media/
 
 # React / Node
 node_modules/
@@ -33,3 +34,7 @@ Thumbs.db
 
 # Docker
 .docker/
+
+# Planning extraction
+_extracted_planning/
+

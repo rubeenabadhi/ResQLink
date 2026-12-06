@@ -1,7 +1,7 @@
 
-# ResQNet
+# ResQLink
 
-ResQNet is an emergency response coordination platform that connects citizens, volunteers and administrators.
+ResQLink is an emergency response coordination platform that connects citizens, volunteers and administrators.
 
 ## Technology Stack
 

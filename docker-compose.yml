@@ -1,60 +1,93 @@
+name: resqlink-project
+
 services:
+  # PostgreSQL database (data is kept in the postgres_data volume)
   db:
     image: postgres:15-alpine
-    container_name: resqnet_postgres
+    container_name: resqlink_postgres
     restart: always
     environment:
-      POSTGRES_DB: ${DB_NAME:-resqnet_db}
-      POSTGRES_USER: ${DB_USER:-resqnet_user}
+      # Database name, user and password come from the root .env file (defaults used if missing)
+      POSTGRES_DB: ${DB_NAME:-resqlink_db}
+      POSTGRES_USER: ${DB_USER:-resqlink_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-change-this-password}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    # The backend waits until this check passes before starting
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-resqnet_user} -d ${DB_NAME:-resqnet_db}"]
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-resqlink_user} -d ${DB_NAME:-resqlink_db}" ]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  # Redis (cache / future background jobs)
   redis:
     image: redis:7-alpine
-    container_name: resqnet_redis
+    container_name: resqlink_redis
     restart: always
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
 
+  # Django backend: runs migrations on start, then the dev server
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: resqnet_backend
+    container_name: resqlink_backend
     restart: on-failure
     command: >
       sh -c "python manage.py migrate &&
              python manage.py runserver 0.0.0.0:8000"
     volumes:
+      # Project code (also keeps private_media photos on your computer)
       - ./backend:/app
     ports:
       - "8000:8000"
     environment:
       - DEBUG=True
       - SECRET_KEY=${SECRET_KEY:-django-insecure-resqnet-week1-emergency-coordination-secret-key-2026}
-      - DB_NAME=${DB_NAME:-resqnet_db}
-      - DB_USER=${DB_USER:-resqnet_user}
+      # Must match the db service above
+      - DB_NAME=${DB_NAME:-resqlink_db}
+      - DB_USER=${DB_USER:-resqlink_user}
       - DB_PASSWORD=${DB_PASSWORD:-change-this-password}
       - DB_HOST=db
       - DB_PORT=5432
       - REDIS_URL=redis://redis:6379/0
       - ALLOWED_HOSTS=localhost,127.0.0.1,backend
+      - EMAIL_BACKEND=${EMAIL_BACKEND}
+      - EMAIL_HOST=${EMAIL_HOST}
+      - EMAIL_PORT=${EMAIL_PORT}
+      - EMAIL_USE_TLS=${EMAIL_USE_TLS}
+      - EMAIL_HOST_USER=${EMAIL_HOST_USER}
+      - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD}
+      - DEFAULT_FROM_EMAIL=${EMAIL_HOST_USER}
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_started
 
+  # React (Vite) frontend with live reload
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: resqlink_frontend
+    restart: on-failure
+    command: npm run dev -- --host 0.0.0.0
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
 volumes:
   postgres_data:
   redis_data:
+  frontend_node_modules:

@@ -2,8 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import StatCard from '../../components/StatCard';
+import { PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip } from '../../components/RequestParts';
 import {
-  MapPin, Users, Clock, Plus, Loader2, Inbox, Search, Phone, X, FileText,
+  MapPin, Users, Clock, Plus, Loader2, Inbox, Search, Phone, FileText,
   ListChecks, Activity, CheckCircle2, Hourglass, ChevronLeft, ChevronRight
 } from 'lucide-react';
 
@@ -13,89 +14,8 @@ const ACTIVE = ['VERIFIED', 'ACKNOWLEDGED', 'ASSIGNED', 'IN_PROGRESS']; // being
 const RESOLVED = ['RESOLVED'];
 const SEVERITY_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 
-// Colour of the status chip
-const STATUS_STYLE = {
-  RESOLVED: { bg: 'var(--green-soft)', color: 'var(--green-text)', border: 'var(--border-green)' },
-  CANCELLED: { bg: 'var(--surface-3)', color: 'var(--text-3)', border: 'var(--border)' },
-  IN_PROGRESS: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  ASSIGNED: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  VERIFIED: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  ACKNOWLEDGED: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  DEFAULT: { bg: 'var(--amber-soft)', color: 'var(--amber-text)', border: 'var(--border-amber)' },
-};
-// Red is used only for the serious severity levels
-const SEVERITY_STYLE = {
-  CRITICAL: { bg: 'var(--red-soft)', color: 'var(--red-text)', border: 'var(--border-critical)' },
-  HIGH: { bg: 'var(--red-soft)', color: 'var(--red-text)', border: 'var(--border-red)' },
-  MEDIUM: { bg: 'var(--amber-soft)', color: 'var(--amber-text)', border: 'var(--border-amber)' },
-  LOW: { bg: 'var(--teal-soft)', color: 'var(--teal-text)', border: 'var(--border-teal)' },
-};
-const chip = (s) => ({
-  background: s.bg, color: s.color, border: `1px solid ${s.border}`, display: 'inline-block',
-  fontSize: 10, fontWeight: 700, padding: '3px 9px', borderRadius: 999, letterSpacing: '0.04em', textTransform: 'uppercase', whiteSpace: 'nowrap'
-});
-
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-// Detail popup with the full report and its status timeline (loaded from the backend)
-function DetailModal({ id, onClose }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    api.getCitizenEmergencyDetail(id).then(setData).catch(() => setError('Could not load this request.'));
-  }, [id]);
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  const row = (label, value) => value ? (
-    <div style={{ marginBottom: 12 }}>
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
-      <div style={{ fontSize: 14, color: 'var(--text)', fontWeight: 600, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{value}</div>
-    </div>
-  ) : null;
-
-  return (
-    <div role="dialog" aria-modal="true" aria-label="Request details" onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'var(--overlay, rgba(15,23,42,0.55))', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, overflowY: 'auto' }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 16, padding: '26px 28px', maxWidth: 560, width: '100%', boxShadow: 'var(--shadow-lg)', position: 'relative', maxHeight: '90vh', overflowY: 'auto' }}>
-        <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', right: 16, top: 16, background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer' }}><X size={18} /></button>
-        {error && <div style={{ color: 'var(--red-text)' }}>{error}</div>}
-        {!data && !error && <div style={{ textAlign: 'center', padding: 30 }}><Loader2 className="spin" size={24} /></div>}
-        {data && (
-          <>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-3)' }}>{data.tracking_id}</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text)', margin: '2px 0 10px' }}>{data.title}</div>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-              <span style={chip(SEVERITY_STYLE[data.severity] || SEVERITY_STYLE.LOW)}>{data.severity_display}</span>
-              <span style={chip(STATUS_STYLE[data.status] || STATUS_STYLE.DEFAULT)}>{data.status_display}</span>
-            </div>
-            {row('Category', data.emergency_type_display)}
-            {row('Situation', data.description)}
-            {row('Location', [data.address, data.landmark].filter(Boolean).join(' · '))}
-            {row('People affected', String(data.affected_people_count || 1))}
-            {row('Submitted', `${fmtDate(data.created_at)}, ${fmtTime(data.created_at)}`)}
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: '18px 0 8px' }}>Status timeline</div>
-            {(data.status_history || []).length === 0 && <div style={{ fontSize: 13, color: 'var(--text-3)' }}>No updates yet. A coordinator will review your request.</div>}
-            {(data.status_history || []).map((h) => (
-              <div key={h.id} style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: 'var(--teal)', marginTop: 5, flexShrink: 0 }} />
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>{h.status.replace('_', ' ')}</div>
-                  {h.notes && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{h.notes}</div>}
-                  <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{fmtDate(h.created_at)}, {fmtTime(h.created_at)}</div>
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
 
 export default function MyRequestsPage() {
   const { navigateTo } = useAuth();
@@ -108,7 +28,6 @@ export default function MyRequestsPage() {
   const [sort, setSort] = useState('NEWEST');                // NEWEST | OLDEST | SEVERITY
   const [pageSize, setPageSize] = useState(5);
   const [page, setPage] = useState(1);
-  const [detailId, setDetailId] = useState(null);
 
   // Load this citizen's own requests from the backend
   useEffect(() => {
@@ -162,7 +81,7 @@ export default function MyRequestsPage() {
 
   return (
     <div style={{ background: 'var(--bg)', minHeight: '70vh', padding: '28px 20px 60px' }}>
-      <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+      <div style={{ maxWidth: PAGE_MAX, margin: '0 auto' }}>
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-3)', marginBottom: 10 }}>
           Citizen Portal &rsaquo; <span style={{ color: 'var(--teal-text)', fontWeight: 700 }}>My Requests</span>
         </div>
@@ -267,7 +186,7 @@ export default function MyRequestsPage() {
                         </div>
                       </td>
                       <td style={{ padding: '14px 16px' }}>
-                        <button className="btn-outline" onClick={() => setDetailId(e.id)} style={{ padding: '7px 12px', borderRadius: 8, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+                        <button className="btn-outline" onClick={() => navigateTo('request-details', { id: e.id })} style={{ padding: '7px 12px', borderRadius: 8, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
                           <FileText size={13} /> View Details
                         </button>
                       </td>
@@ -295,7 +214,6 @@ export default function MyRequestsPage() {
         )}
       </div>
 
-      {detailId && <DetailModal id={detailId} onClose={() => setDetailId(null)} />}
     </div>
   );
 }

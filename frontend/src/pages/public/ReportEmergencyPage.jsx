@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import { iconFor } from '../../components/categoryIcons';
 import LocationPicker from '../../components/LocationPicker';
+import { PAGE_MAX, SEVERITY_STYLE as SEV, chip } from '../../components/RequestParts';
 import {
   AlertTriangle, Sparkles, ImagePlus, X, CheckCircle, Copy,
   ShieldCheck, Battery, Radio, ArrowRight
@@ -23,6 +25,63 @@ const SEVERITY_STYLE = {
 const sectionTitle = { fontSize: 16, fontWeight: 700, color: 'var(--text)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 };
 const labelStyle = { display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6, letterSpacing: '0.03em' };
 const Req = () => <span style={{ color: 'var(--red-text)' }}> *</span>;
+
+
+// Popup shown after a report is sent: short confirmation + the IDs the person needs
+function SubmittedModal({ result, categoryName, severity, contactName, phone, isCitizen, navigateTo }) {
+  const [copied, setCopied] = useState(false);
+  const copy = (text) => { navigator.clipboard?.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const sev = SEV[severity] || SEV.MEDIUM;
+  const row = { display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, padding: '6px 0' };
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Request submitted" style={{ position: 'fixed', inset: 0, background: 'var(--overlay, rgba(15,23,42,0.55))', backdropFilter: 'blur(2px)', zIndex: 1100, display: 'flex', justifyContent: 'center', padding: 20, overflowY: 'auto' }}>
+      <div style={{ background: 'var(--surface)', border: '1px solid var(--border-primary)', borderRadius: 16, padding: '28px 26px', maxWidth: 480, width: '100%', margin: 'auto', boxShadow: 'var(--shadow-lg)', textAlign: 'center' }}>
+        <div style={{ width: 52, height: 52, borderRadius: '50%', background: 'var(--green-soft)', color: 'var(--green-text)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}><CheckCircle size={30} /></div>
+        <h2 style={{ fontSize: 21, fontWeight: 800, color: 'var(--text)', margin: '0 0 4px' }}>Emergency Request Submitted</h2>
+        <p style={{ fontSize: 13, color: 'var(--text-2)', margin: '0 0 16px' }}>A coordinator will review your request shortly.</p>
+        {result.photoWarning && <div style={{ fontSize: 12, color: 'var(--amber-text)', background: 'var(--amber-soft)', border: '1px solid var(--border-amber)', borderRadius: 10, padding: 8, marginBottom: 12 }}>{result.photoWarning}</div>}
+
+        <div style={{ background: 'var(--royal-soft)', border: '1px solid var(--border-primary)', borderRadius: 12, padding: '12px 14px', textAlign: 'left', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--text-3)', letterSpacing: '0.06em' }}>REQUEST ID</div>
+              <div className="font-mono" style={{ fontSize: 16, fontWeight: 800, color: 'var(--royal-text)' }}>{result.tracking_id}</div>
+            </div>
+            <button type="button" className="btn-outline" onClick={() => copy(result.tracking_id)} style={{ padding: '5px 10px', borderRadius: 8, fontSize: 12, display: 'flex', gap: 5, alignItems: 'center' }}><Copy size={13} /> {copied ? 'Copied' : 'Copy'}</button>
+          </div>
+          <div style={{ borderTop: '1px solid var(--border-primary)', marginTop: 8, paddingTop: 4 }}>
+            <div style={row}><span style={{ color: 'var(--text-3)' }}>Status</span><b>Reported, awaiting review</b></div>
+            <div style={row}><span style={{ color: 'var(--text-3)' }}>Incident type</span><span><b>{categoryName}</b> <span style={chip(sev)}>{severity}</span></span></div>
+            <div style={row}><span style={{ color: 'var(--text-3)' }}>Contact</span><b>{contactName ? `${contactName} · ` : ''}{phone}</b></div>
+          </div>
+        </div>
+
+        {/* Guests must save this code: it is the only way to track the request */}
+        {result.guest_tracking_token && (
+          <div style={{ background: 'var(--amber-soft)', border: '1px solid var(--border-amber)', borderRadius: 12, padding: '10px 14px', textAlign: 'left', marginBottom: 12 }}>
+            <div style={{ fontSize: 11, color: 'var(--amber-text)', fontWeight: 700 }}>SECRET TRACKING CODE (shown only now, save it)</div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+              <code style={{ fontSize: 12, wordBreak: 'break-all', color: 'var(--text)', flex: 1 }}>{result.guest_tracking_token}</code>
+              <button type="button" className="btn-outline" onClick={() => copy(result.guest_tracking_token)} style={{ padding: '5px 8px', borderRadius: 8 }} aria-label="Copy code"><Copy size={13} /></button>
+            </div>
+          </div>
+        )}
+
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>Keep your phone reachable. A coordinator or volunteer may call you.</div>
+        <div style={{ fontSize: 12, color: 'var(--red-text)', fontWeight: 700, marginBottom: 16 }}>If the situation becomes critical, call 112 immediately.</div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="btn-primary" style={{ flex: '1 1 180px', padding: '11px 14px', borderRadius: 8 }}
+            onClick={() => navigateTo('guest-track', { trackingId: result.tracking_id, guestToken: result.guest_tracking_token || '' })}>
+            Track Emergency Live <ArrowRight size={15} />
+          </button>
+          {isCitizen && <button className="btn-outline" style={{ flex: '1 1 150px', padding: '11px 14px', borderRadius: 8 }} onClick={() => navigateTo('my-requests')}>View in My Requests</button>}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
 
 export default function ReportEmergencyPage() {
   const { user, navigateTo, pageParams } = useAuth();
@@ -139,50 +198,9 @@ export default function ReportEmergencyPage() {
     } finally { setSubmitting(false); }
   };
 
-  /* ---------- Success view ---------- */
-  if (result) {
-    return (
-      <div className="animate-fade-in" style={{ maxWidth: 640, margin: '0 auto', padding: '48px 20px 60px' }}>
-        <div className="glass-card card-teal" style={{ padding: '36px 28px', textAlign: 'center' }}>
-          <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'var(--teal-soft)', color: 'var(--teal-text)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
-            <CheckCircle size={32} />
-          </div>
-          <h1 style={{ fontSize: 24, fontWeight: 800, color: 'var(--text)', marginBottom: 6 }}>Emergency request sent</h1>
-          <p style={{ fontSize: 14, color: 'var(--text-2)', marginBottom: 20 }}>
-            A coordinator will verify your report and arrange help. For immediate danger, call 112.
-          </p>
-          {result.photoWarning && <div style={{ fontSize: 13, color: 'var(--amber-text)', background: 'var(--amber-soft)', border: '1px solid var(--border-amber)', borderRadius: 10, padding: 10, marginBottom: 16 }}>{result.photoWarning}</div>}
-
-          <div style={{ background: 'var(--surface-2)', border: '1px dashed var(--border-input)', borderRadius: 12, padding: 16, marginBottom: 16, textAlign: 'left' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Tracking ID</div>
-            <div className="font-mono" style={{ fontSize: 20, fontWeight: 800, color: 'var(--red-text)' }}>{result.tracking_id}</div>
-            {result.guest_tracking_token && (
-              <>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 12 }}>Secret tracking code (shown only now, save it)</div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <code style={{ fontSize: 12, wordBreak: 'break-all', color: 'var(--text)' }}>{result.guest_tracking_token}</code>
-                  <button type="button" className="theme-toggle" title="Copy" onClick={() => navigator.clipboard?.writeText(result.guest_tracking_token)}><Copy size={16} /></button>
-                </div>
-              </>
-            )}
-          </div>
-
-          {isCitizen ? (
-            <button className="btn-primary" style={{ width: '100%' }} onClick={() => navigateTo('dashboard')}>View my requests <ArrowRight size={16} /></button>
-          ) : (
-            <button className="btn-primary" style={{ width: '100%' }}
-              onClick={() => navigateTo('guest-track', { trackingId: result.tracking_id, guestToken: result.guest_tracking_token })}>
-              Track live status <ArrowRight size={16} />
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   /* ---------- Form ---------- */
   return (
-    <div className="animate-fade-in" style={{ maxWidth: 760, margin: '0 auto', padding: '36px 20px 60px' }}>
+    <div className="animate-fade-in" style={{ maxWidth: PAGE_MAX, margin: '0 auto', padding: '36px 20px 60px' }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
         <span className="tactical-tag tactical-tag-red">{isCitizen ? `Signed in as ${user.first_name || user.username}` : 'Dispatch ready · No account required'}</span>
         <span className="tactical-tag tactical-tag-green">Priority fast-tracked</span>
@@ -364,6 +382,14 @@ export default function ReportEmergencyPage() {
           </div>
         ))}
       </div>
+
+      {/* Confirmation popup after submitting */}
+      {result && (
+        <SubmittedModal result={result} isCitizen={isCitizen} navigateTo={navigateTo}
+          categoryName={selectedCategory?.name || result.emergency_type_display || 'Emergency'}
+          severity={result.severity || applied?.severity || selectedCategory?.default_severity || 'MEDIUM'}
+          contactName={isCitizen ? (user?.first_name || user?.username) : name.trim()} phone={phone} />
+      )}
     </div>
   );
 }

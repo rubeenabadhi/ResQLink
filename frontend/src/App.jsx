@@ -19,6 +19,7 @@ import ReportEmergencyPage from './pages/public/ReportEmergencyPage.jsx';
 import ProfilePage from './pages/common/ProfilePage.jsx';
 import MyRequestsPage from './pages/citizen/MyRequestsPage.jsx';
 import SettingsPage from './pages/common/SettingsPage.jsx';
+import RequestDetailsPage from './pages/citizen/RequestDetailsPage.jsx';
 
 // Auth pages are fullscreen — no Navbar/Footer
 const FULLSCREEN_PAGES = [
@@ -40,6 +41,7 @@ function PageRenderer({ page, params }) {
     case 'report':             return <ReportEmergencyPage />;
     case 'profile':            return <ProfilePage />;
     case 'my-requests':        return <MyRequestsPage />;
+    case 'request-details':    return <RequestDetailsPage id={params?.id} />;
     case 'settings':           return <SettingsPage />;
     case 'guest-track':        return <GuestTrackPage trackingId={params?.trackingId} guestToken={params?.guestToken} />;
     default:                   return <HomePage />;

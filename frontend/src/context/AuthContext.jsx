@@ -18,13 +18,14 @@ const PAGE_PATHS = {
   'report': '/report',
   'profile': '/profile',
   'my-requests': '/my-requests',
+  'request-details': '/request-details',
   'settings': '/settings',
 };
 // Reverse lookup: URL path -> page key
 const PATH_PAGES = Object.fromEntries(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page]));
 
 // Pages that need a logged-in user
-const PROTECTED_PAGES = ['dashboard', 'profile', 'my-requests', 'settings'];
+const PROTECTED_PAGES = ['dashboard', 'profile', 'my-requests', 'request-details', 'settings'];
 
 // Pages a logged-in user has no reason to see (they are sent to the dashboard instead)
 const GUEST_ONLY_PAGES = ['login', 'register-citizen', 'register-volunteer', 'forgot-password'];

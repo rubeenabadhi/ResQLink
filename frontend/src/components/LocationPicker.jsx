@@ -196,7 +196,7 @@ export default function LocationPicker({ value, onChange }) {
       </div>
 
       {/* Map */}
-      <div style={{ marginTop: 10, borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', position: 'relative' }}>
+      <div style={{ marginTop: 10, borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', position: 'relative', isolation: 'isolate', zIndex: 1 }}>
         <div ref={mapDiv} style={{ height: 260, background: 'var(--surface-3)' }} data-testid="location-map" />
         {mapError && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center', fontSize: 13, color: 'var(--text-2)' }}>{mapError}</div>}
       </div>

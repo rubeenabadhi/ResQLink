@@ -193,7 +193,8 @@ class GuestTrackingSerializer(CategoryLabelMixin, serializers.ModelSerializer):
         fields = [
             'tracking_id', 'title', 'emergency_type', 'emergency_type_display',
             'severity', 'severity_display', 'status', 'status_display',
-            'address', 'landmark', 'created_at', 'updated_at', 'status_history'
+            'address', 'landmark', 'latitude', 'longitude', 'affected_people_count',   # pin + count for the tracking page
+            'created_at', 'updated_at', 'status_history'
         ]
 
 

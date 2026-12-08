@@ -17,9 +17,9 @@ export default function HomePage() {
   const { navigateTo } = useAuth();
   // Categories come from the database (the Admin manages them), not from this file
   const [categories, setCategories] = useState([]);
-  // Only 6 categories are shown first; the "View all" button shows the rest
+  // Only 8 categories are shown first; the "View all" button shows the rest
   const [showAll, setShowAll] = useState(false);
-  const visibleCategories = showAll ? categories : categories.slice(0, 6);
+  const visibleCategories = showAll ? categories : categories.slice(0, 8);
 
   useEffect(() => {
     api.getMetadata()
@@ -88,9 +88,14 @@ export default function HomePage() {
             </button>
           </div>
 
-          <button onClick={() => openReport()} style={{ background: 'none', border: 'none', color: '#FCA5A5', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: 0 }}>
-            Continue as guest &bull; no registration needed for emergency help <ChevronRight size={15} />
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 22px' }}>
+            <button onClick={() => openReport()} style={{ background: 'none', border: 'none', color: '#FCA5A5', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: 0 }}>
+              Continue as guest &bull; no registration needed for emergency help <ChevronRight size={15} />
+            </button>
+            <button onClick={() => navigateTo('guest-track')} style={{ background: 'none', border: 'none', color: '#5EEAD4', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: 0 }}>
+              Track an existing emergency <ChevronRight size={15} />
+            </button>
+          </div>
         </div>
       </section>
 
@@ -163,7 +168,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {categories.length > 6 && (
+      {categories.length > 8 && (
         <div style={{ maxWidth: 1200, margin: '22px auto 0', padding: '0 20px', textAlign: 'center' }}>
           <button className="btn-outline" onClick={() => setShowAll((v) => !v)} style={{ padding: '9px 22px', borderRadius: 10, fontSize: 13 }}>
             {showAll ? 'Show less' : `View all ${categories.length} categories`}

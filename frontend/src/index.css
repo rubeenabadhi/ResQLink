@@ -228,8 +228,11 @@ select.input-field, textarea.input-field { font-family: inherit; }
 .table tbody tr:hover { background: var(--surface-3); }
 
 /* ---------- Modals ---------- */
-.modal-overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; backdrop-filter: blur(2px); }
+.modal-overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; z-index: 1100; padding: 16px; backdrop-filter: blur(2px); }
 .modal { background: var(--surface); border: 1px solid var(--border-primary); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); max-width: 520px; width: 100%; padding: 28px; }
+
+/* Keep Leaflet internal panes/controls (z-index 200-1000) isolated below navbar and modals */
+.leaflet-container { isolation: isolate; z-index: 1; }
 
 /* ---------- Theme toggle ---------- */
 .theme-toggle {

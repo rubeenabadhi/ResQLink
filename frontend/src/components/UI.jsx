@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, AlertCircle, CheckCircle, Info } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Eye, EyeOff, AlertCircle, CheckCircle, Info, ChevronDown, CheckSquare, Square } from 'lucide-react';
 
 export function GoogleButton({ onClick, text = "Continue with Google", disabled = false }) {
   return (
@@ -153,11 +153,89 @@ export function ErrorSummary({ count = 0, message = '', title = 'Please fix the 
     }}>
       <AlertCircle size={17} style={{ marginTop: 1, flexShrink: 0 }} />
       <div>
-        <div style={{ fontWeight: 700 }}>
-          {count ? `${title} (${count} error${count > 1 ? 's' : ''})` : title}
-        </div>
+        {/* Reviewer feedback: show the plain message, not "(N errors)" */}
+        <div style={{ fontWeight: 700 }}>{title}</div>
         {message && <div style={{ marginTop: 2 }}>{message}</div>}
       </div>
+    </div>
+  );
+}
+
+
+// Dropdown with checkboxes, for a field where more than one option can apply at once
+// (e.g. a volunteer who can be reached by more than one vehicle). Stored as a single
+// "A, B, C" string, same convention as a comma-joined field, so the backend needs no change.
+export function MultiSelectDropdown({ label, options, value, onChange, placeholder = 'Select...', required, error }) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+  const selected = value ? value.split(', ').filter(Boolean) : [];
+
+  // Close the panel on an outside click, same as any ordinary dropdown
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const toggleOption = (option) => {
+    const next = selected.includes(option) ? selected.filter((s) => s !== option) : [...selected, option];
+    onChange(next.join(', '));
+  };
+
+  return (
+    <div ref={boxRef} style={{ position: 'relative' }}>
+      {label && (
+        <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>
+          {label} {required && <span style={{ color: 'var(--red-text)' }}>*</span>}
+        </label>
+      )}
+      <button
+        type="button"
+        className="input-field"
+        onClick={() => setOpen((o) => !o)}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+          textAlign: 'left', cursor: 'pointer', color: selected.length ? 'var(--text)' : 'var(--text-2)'
+        }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {selected.length ? selected.join(', ') : placeholder}
+        </span>
+        <ChevronDown size={16} style={{ flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }} />
+      </button>
+
+      {open && (
+        <div style={{
+          position: 'absolute', zIndex: 30, top: 'calc(100% + 4px)', left: 0, right: 0,
+          background: 'var(--surface)', border: '1px solid var(--border-input)', borderRadius: 8,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxHeight: 220, overflowY: 'auto', padding: 6
+        }}>
+          {options.map((option) => {
+            const isSelected = selected.includes(option);
+            return (
+              <div
+                key={option}
+                role="checkbox"
+                aria-checked={isSelected}
+                tabIndex={0}
+                onClick={() => toggleOption(option)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOption(option); } }}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 6,
+                  cursor: 'pointer', fontSize: 13, color: 'var(--text)',
+                  background: isSelected ? 'var(--surface-3)' : 'transparent'
+                }}
+              >
+                {isSelected ? <CheckSquare size={16} style={{ color: 'var(--royal)', flexShrink: 0 }} /> : <Square size={16} style={{ color: 'var(--text-2)', flexShrink: 0 }} />}
+                <span>{option}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {error && <div role="alert" style={{ fontSize: 12, color: 'var(--red-text)', marginTop: 6 }}>{error}</div>}
     </div>
   );
 }

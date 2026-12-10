@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -9,7 +10,7 @@ from dotenv import load_dotenv
 load_dotenv(BASE_DIR / '.env')
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-resqnet-week1-emergency-coordination-secret-key-2026')
+SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-resqlink-dev-only-change-me')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
@@ -41,7 +42,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
-    'django.middleware.clickjacking.XFrameOptionsMiddleware', 
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -150,6 +151,17 @@ EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() in ('true', '1',
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'ResQLink Emergency Network <no-reply@resqlink.org>')
+
+# Celery (background jobs such as OTP e-mails). Redis is the message broker.
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://redis:6379/0')
+CELERY_RESULT_BACKEND = None                  # results are never read, so nothing is stored in Redis
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_ACKS_LATE = True                  # a task is re-delivered if the worker dies mid-way
+CELERY_TASK_TIME_LIMIT = 60                   # hard stop for a stuck task (seconds)
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BROKER_TRANSPORT_OPTIONS = {'socket_connect_timeout': 2}   # fail fast so the API can fall back to direct e-mail
+# Run tasks immediately in the same process when testing, so tests need no Redis or worker
+CELERY_TASK_ALWAYS_EAGER = 'test' in sys.argv or os.environ.get('CELERY_TASK_ALWAYS_EAGER', '').lower() in ('true', '1')
 
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = '/static/'

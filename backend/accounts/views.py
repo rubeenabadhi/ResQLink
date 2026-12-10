@@ -217,19 +217,15 @@ class AdminVolunteerListView(APIView):
     permission_classes = [IsAdminRole]
 
     def get(self, request):
-        filter_status = request.query_params.get('status')
         queryset = User.objects.filter(role=UserRole.VOLUNTEER).order_by('-created_at')
 
-        if filter_status == 'pending':
-            queryset = queryset.filter(is_verified=False)
-        elif filter_status == 'verified':
-            queryset = queryset.filter(is_verified=True)
+        # ?status=pending -> waiting for approval, ?status=verified -> approved
+        verified_filter = {'pending': False, 'verified': True}.get(request.query_params.get('status'))
+        if verified_filter is not None:
+            queryset = queryset.filter(is_verified=verified_filter)
 
-        serializer = VolunteerVerificationSerializer(queryset, many=True)
-        return Response({
-            "count": queryset.count(),
-            "results": serializer.data
-        }, status=status.HTTP_200_OK)
+        results = VolunteerVerificationSerializer(queryset, many=True).data
+        return Response({"count": len(results), "results": results}, status=status.HTTP_200_OK)   # no extra COUNT query
 
 
 class AdminVerifyVolunteerView(APIView):
@@ -246,30 +242,30 @@ class AdminVerifyVolunteerView(APIView):
 
 
 class AdminDashboardStatsView(APIView):
+    """Quick counts (the full Admin dashboard is /admin/dashboard/). Two queries in total."""
     permission_classes = [IsAdminRole]
 
     def get(self, request):
+        from django.db.models import Count, Q
         from emergencies.models import EmergencyRequest
 
-        total_citizens = User.objects.filter(role=UserRole.CITIZEN).count()
-        total_volunteers = User.objects.filter(role=UserRole.VOLUNTEER).count()
-        verified_volunteers = User.objects.filter(role=UserRole.VOLUNTEER, is_verified=True).count()
-        pending_volunteers = total_volunteers - verified_volunteers
-
-        total_emergencies = EmergencyRequest.objects.count()
-        active_emergencies = EmergencyRequest.objects.exclude(status__in=['RESOLVED', 'CANCELLED']).count()
-
+        users = User.objects.aggregate(
+            citizens=Count('id', filter=Q(role=UserRole.CITIZEN)),
+            volunteers=Count('id', filter=Q(role=UserRole.VOLUNTEER)),
+            verified=Count('id', filter=Q(role=UserRole.VOLUNTEER, is_verified=True)),
+        )
+        emergencies = EmergencyRequest.objects.aggregate(
+            total=Count('id'),
+            active=Count('id', filter=~Q(status__in=['RESOLVED', 'CANCELLED'])),
+        )
         return Response({
             "users": {
-                "citizens_count": total_citizens,
-                "volunteers_count": total_volunteers,
-                "verified_volunteers": verified_volunteers,
-                "pending_verification": pending_volunteers,
+                "citizens_count": users['citizens'],
+                "volunteers_count": users['volunteers'],
+                "verified_volunteers": users['verified'],
+                "pending_verification": users['volunteers'] - users['verified'],
             },
-            "emergencies": {
-                "total": total_emergencies,
-                "active": active_emergencies,
-            }
+            "emergencies": emergencies,
         }, status=status.HTTP_200_OK)
 
 

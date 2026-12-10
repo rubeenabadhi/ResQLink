@@ -3,6 +3,7 @@ from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 
@@ -29,8 +30,7 @@ class CustomUserManager(BaseUserManager):
             user.set_unusable_password()
         user.save(using=self._db)
         return user
-    
-    
+
     def create_superuser(self, username, email=None, password=None, **extra_fields):
         extra_fields.setdefault('is_staff', True)
         extra_fields.setdefault('is_superuser', True)
@@ -105,10 +105,36 @@ class CustomUser(AbstractUser):
         help_text="Verified by Coordinator / Admin"
     )
 
+    # Block details. Blocking = is_active False (login and every API call are then rejected);
+    # these fields only record WHY, WHEN and BY WHOM, so the Admin panel can show it.
+    block_reason = models.CharField(max_length=500, blank=True, default='')
+    blocked_at = models.DateTimeField(blank=True, null=True)
+    blocked_by = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True, related_name='blocked_users'
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     objects = CustomUserManager()
+
+    class Meta(AbstractUser.Meta):
+        indexes = [
+            # Admin user list: filter by role and active/blocked state
+            models.Index(fields=['role', 'is_active'], name='user_role_active_idx'),
+            # Volunteer matching: "verified, available volunteers" without scanning every user
+            models.Index(fields=['role', 'is_verified', 'is_available'], name='user_volunteer_pool_idx'),
+            # Newest-first lists and the dashboard's daily / weekly / monthly charts
+            models.Index(fields=['-created_at'], name='user_created_idx'),
+        ]
+        constraints = [
+            # One account per e-mail, ignoring upper/lower case (blank e-mails are allowed)
+            models.UniqueConstraint(
+                Lower('email'), name='user_email_unique_ci', condition=~models.Q(email=''),
+            ),
+            # The database itself rejects a role that is not citizen / volunteer / admin
+            models.CheckConstraint(condition=models.Q(role__in=UserRole.values), name='user_role_valid'),
+        ]
 
     ROLE_CITIZEN = UserRole.CITIZEN
     ROLE_VOLUNTEER = UserRole.VOLUNTEER
@@ -132,11 +158,30 @@ class EmailOTP(models.Model):
     otp = models.CharField(max_length=6)
     purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES, default=PURPOSE_REGISTRATION)
     is_verified = models.BooleanField(default=False)
+    # Wrong guesses for this code. At MAX_FAILED_ATTEMPTS the code is dead and a new one must be requested.
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
 
+    MAX_FAILED_ATTEMPTS = 5
+
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            # Every OTP lookup filters on exactly these three columns
+            models.Index(fields=['email', 'purpose', 'is_verified'], name='otp_lookup_idx'),
+            # Clean-up jobs delete expired codes by date
+            models.Index(fields=['expires_at'], name='otp_expiry_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(otp__regex=r'^[0-9]{6}$'), name='otp_six_digits'),
+            models.CheckConstraint(condition=models.Q(expires_at__gt=models.F('created_at')), name='otp_expiry_after_creation'),
+            models.CheckConstraint(condition=models.Q(failed_attempts__lte=10), name='otp_attempts_sane'),
+        ]
+
+    def is_locked(self):
+        """True once too many wrong codes were entered."""
+        return self.failed_attempts >= self.MAX_FAILED_ATTEMPTS
 
     def is_expired(self):
         return timezone.now() > self.expires_at

@@ -3,6 +3,7 @@ import secrets
 from django.core.validators import RegexValidator
 from django.core.files.storage import FileSystemStorage
 from django.db import models
+from django.db.models.functions import Lower
 from django.conf import settings
 from django.utils import timezone
 
@@ -22,7 +23,14 @@ def generate_guest_token():
 # ==========================================
 
 class EmergencyCategory(models.TextChoices):
-
+    """
+    Emergency categories aligned with Figma UI designs:
+    - Medical Assistance
+    - Flood & Rescue
+    - Food & Water
+    - Shelter & Supplies
+    Plus critical operational types (Fire, Accident, Other).
+    """
     MEDICAL = 'MEDICAL', 'Medical Assistance'
     FLOOD_RESCUE = 'FLOOD_RESCUE', 'Flood & Rescue'
     FOOD_WATER = 'FOOD_WATER', 'Food & Water'
@@ -87,6 +95,8 @@ class EmergencyRequest(models.Model):
     reporter_name = models.CharField(max_length=150)
     reporter_phone = models.CharField(max_length=25)
 
+    # Stores an IncidentCategory.code. The allowed values are managed by the Admin in the database
+    # (validated in the serializers), so there is deliberately no hard-coded `choices` here.
     emergency_type = models.CharField(
         max_length=30,
         default=EmergencyCategory.OTHER,
@@ -139,6 +149,34 @@ class EmergencyRequest(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            # Admin / volunteer lists: "open requests, newest first"
+            models.Index(fields=['status', '-created_at'], name='emg_status_created_idx'),
+            # "My Requests" for one citizen
+            models.Index(fields=['reporter', '-created_at'], name='emg_reporter_created_idx'),
+            # Dashboard breakdowns by category / severity within a status
+            models.Index(fields=['emergency_type', 'status'], name='emg_type_status_idx'),
+            models.Index(fields=['severity', 'status'], name='emg_severity_status_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(latitude__isnull=True) | models.Q(latitude__gte=-90, latitude__lte=90),
+                name='emg_latitude_range',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(longitude__isnull=True) | models.Q(longitude__gte=-180, longitude__lte=180),
+                name='emg_longitude_range',
+            ),
+            # A location is either complete (both) or missing (neither), never half
+            models.CheckConstraint(
+                condition=models.Q(latitude__isnull=True, longitude__isnull=True)
+                | models.Q(latitude__isnull=False, longitude__isnull=False),
+                name='emg_location_pair',
+            ),
+            models.CheckConstraint(condition=models.Q(affected_people_count__gte=1), name='emg_people_min_one'),
+            models.CheckConstraint(condition=models.Q(severity__in=SeverityLevel.values), name='emg_severity_valid'),
+            models.CheckConstraint(condition=models.Q(status__in=EmergencyStatus.values), name='emg_status_valid'),
+        ]
 
     def __str__(self):
         return f"[{self.tracking_id}] {self.title} - {self.get_status_display()}"
@@ -164,6 +202,10 @@ class EmergencyStatusUpdate(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            # The status timeline of one request, newest first
+            models.Index(fields=['emergency', '-created_at'], name='emg_update_timeline_idx'),
+        ]
 
     def __str__(self):
         return f"{self.emergency.tracking_id}: {self.status} at {self.created_at}"
@@ -174,7 +216,7 @@ class IncidentCategory(models.Model):
     """
     Admin-managed emergency categories. The Report Emergency page, the validation of submitted
     reports and the AI suggestion rules all read from this table, so adding / hiding a category
-    needs no code change or redeploy 
+    needs no code change or redeploy (Django admin today, Admin panel page later).
     """
     code = models.CharField(
         max_length=30, unique=True,
@@ -195,6 +237,14 @@ class IncidentCategory(models.Model):
     class Meta:
         ordering = ['sort_order', 'name']
         verbose_name_plural = 'incident categories'
+        indexes = [
+            # The report form lists active categories in display order
+            models.Index(fields=['is_active', 'sort_order'], name='cat_active_order_idx'),
+        ]
+        constraints = [
+            # Two categories cannot share a name, even with different capitalisation
+            models.UniqueConstraint(Lower('name'), name='cat_name_unique_ci'),
+        ]
 
     def __str__(self):
         return f"{self.name} ({self.code})"
@@ -220,6 +270,10 @@ class EmergencyMedia(models.Model):
 
     class Meta:
         ordering = ['uploaded_at']
+        indexes = [models.Index(fields=['emergency', 'uploaded_at'], name='emg_media_lookup_idx')]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(size_bytes__gt=0), name='emg_media_not_empty'),
+        ]
 
     def __str__(self):
         return f"{self.emergency.tracking_id} photo {self.id}"

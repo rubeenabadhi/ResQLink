@@ -1,4 +1,5 @@
-const API_BASE = 'http://127.0.0.1:8000/api';
+// Backend address comes from frontend/.env (VITE_API_BASE_URL). The fallback keeps local development working.
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
 
 // One-time move of the old resqnet_* keys to resqlink_* so users who are already logged in stay logged in
 ['access_token', 'refresh_token', 'user', 'theme'].forEach((k) => {
@@ -20,7 +21,7 @@ export const removeAuthToken = () => {
 // Public endpoints never need the login token. Sending an old/expired token to them makes the server
 // answer 401 even though they are open to everyone (this is what broke the Home page after a DB reset).
 const PUBLIC_ENDPOINTS = [
-  '/accounts/login/', '/accounts/register/', '/accounts/google/', '/accounts/verify-email-otp/',
+  '/accounts/login/', '/accounts/admin/login/', '/accounts/register/', '/accounts/google/', '/accounts/verify-email-otp/',
   '/accounts/resend-otp/', '/accounts/forgot-password/', '/accounts/reset-password/',
   '/emergencies/meta/', '/emergencies/guest-report/', '/emergencies/ai-assist/',
 ];
@@ -90,6 +91,19 @@ export const api = {
     return URL.createObjectURL(await res.blob());
   },
   changePassword: (payload) => request('/accounts/change-password/', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Admin panel (all of these need an ADMIN login; the server checks the role on every call)
+  adminLogin: (username, password) => request('/accounts/admin/login/', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  adminDashboard: (range = 'daily') => request(`/accounts/admin/dashboard/?range=${range}`),
+  // params: { q, role, status, ordering, page, page_size }; empty values are dropped from the URL
+  adminUsers: (params = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null));
+    return request(`/accounts/admin/users/?${query}`);
+  },
+  adminUser: (id) => request(`/accounts/admin/users/${id}/`),
+  adminBlockUser: (id, reason) => request(`/accounts/admin/users/${id}/block/`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  adminUnblockUser: (id) => request(`/accounts/admin/users/${id}/unblock/`, { method: 'POST' }),
+  adminVerifyVolunteer: (id) => request(`/accounts/admin/volunteers/${id}/verify/`, { method: 'POST' }),
 
   // Emergencies
   reportEmergency: (payload) => request('/emergencies/report/', { method: 'POST', body: JSON.stringify(payload) }),

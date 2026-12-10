@@ -20,6 +20,11 @@ const PAGE_PATHS = {
   'my-requests': '/my-requests',
   'request-details': '/request-details',
   'settings': '/settings',
+  // Admin panel
+  'admin-login': '/admin/login',
+  'admin-dashboard': '/admin',
+  'admin-users': '/admin/users',
+  'admin-user-details': '/admin/users/details',
 };
 // Reverse lookup: URL path -> page key
 const PATH_PAGES = Object.fromEntries(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page]));
@@ -27,14 +32,32 @@ const PATH_PAGES = Object.fromEntries(Object.entries(PAGE_PATHS).map(([page, pat
 // Pages that need a logged-in user
 const PROTECTED_PAGES = ['dashboard', 'profile', 'my-requests', 'request-details', 'settings'];
 
-// Pages a logged-in user has no reason to see (they are sent to the dashboard instead)
+// Pages only an ADMIN may open (the server checks the role again on every API call)
+const ADMIN_PAGES = ['admin-dashboard', 'admin-users', 'admin-user-details'];
+
+// Pages a logged-in user has no reason to see (they are sent to their dashboard instead)
 const GUEST_ONLY_PAGES = ['login', 'register-citizen', 'register-volunteer', 'forgot-password'];
+
+// Role of the saved login ('ADMIN', 'CITIZEN'...). Read from storage because guardPage runs outside React state.
+function savedRole() {
+  try { return JSON.parse(localStorage.getItem('resqlink_user'))?.role || null; } catch { return null; }
+}
+const homeFor = (role) => (role === 'ADMIN' ? 'admin-dashboard' : 'dashboard');
 
 // Decide which page is really allowed, given the login state and the data the page needs.
 function guardPage(page, params) {
   const loggedIn = !!getAuthToken();
+  const role = savedRole();
+  if (ADMIN_PAGES.includes(page)) {
+    if (!loggedIn) return 'admin-login';                          // not signed in: admin door
+    if (role !== 'ADMIN') return 'dashboard';                     // signed in but not an admin
+    if (page === 'admin-user-details' && !params?.id) return 'admin-users';   // details need a user id
+    return page;
+  }
+  if (page === 'admin-login') return loggedIn && role === 'ADMIN' ? 'admin-dashboard' : page;
+  if (page === 'dashboard' && loggedIn && role === 'ADMIN') return 'admin-dashboard';  // admins have their own dashboard
   if (PROTECTED_PAGES.includes(page) && !loggedIn) return 'login'; // protected pages need a login
-  if (GUEST_ONLY_PAGES.includes(page) && loggedIn) return 'dashboard';
+  if (GUEST_ONLY_PAGES.includes(page) && loggedIn) return homeFor(role);
   if (page === 'otp-verify' && !params?.email) return 'login';    // OTP page is useless without an email
   return page;
 }
@@ -125,20 +148,33 @@ export function AuthProvider({ children }) {
       localStorage.setItem('resqlink_refresh_token', loginResponse.tokens.refresh);
     }
     localStorage.setItem('resqlink_user', JSON.stringify(userData));
-    navigateTo('dashboard', {}, { replace: true });
+    navigateTo(homeFor(userData?.role), {}, { replace: true });   // admins land on the admin dashboard
   };
 
   const logout = () => {
+    const wasAdmin = savedRole() === 'ADMIN';   // read before the saved login is cleared
     setUser(null);
     setToken(null);
     removeAuthToken();
-    navigateTo('home', {}, { replace: true });
+    navigateTo(wasAdmin ? 'admin-login' : 'home', {}, { replace: true });
   };
 
   const login = async (username, password) => {
     setLoading(true);
     try {
       const res = await api.login(username, password);
+      handleLoginSuccess(res);
+      return res;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Admin door: the server accepts ADMIN accounts only (anyone else gets the same generic error)
+  const adminLogin = async (username, password) => {
+    setLoading(true);
+    try {
+      const res = await api.adminLogin(username, password);
       handleLoginSuccess(res);
       return res;
     } finally {
@@ -166,6 +202,7 @@ export function AuthProvider({ children }) {
       pageParams,
       navigateTo,
       login,
+      adminLogin,
       loginWithGoogle,
       handleLoginSuccess,
       logout,

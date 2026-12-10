@@ -181,7 +181,7 @@ export default function CitizenRegister() {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
             <InputField
-              label="PASSWORD (MIN. 8 CHARS)"
+              label="PASSWORD"
               type="password"
               placeholder="••••••••••••"
               required

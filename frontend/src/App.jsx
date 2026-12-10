@@ -20,11 +20,16 @@ import ProfilePage from './pages/common/ProfilePage.jsx';
 import MyRequestsPage from './pages/citizen/MyRequestsPage.jsx';
 import SettingsPage from './pages/common/SettingsPage.jsx';
 import RequestDetailsPage from './pages/citizen/RequestDetailsPage.jsx';
+import AdminLoginPage from './pages/admin/AdminLoginPage.jsx';
+import AdminDashboardPage from './pages/admin/AdminDashboardPage.jsx';
+import AdminUsersPage from './pages/admin/AdminUsersPage.jsx';
+import AdminUserDetailsPage from './pages/admin/AdminUserDetailsPage.jsx';
 
 // Auth pages are fullscreen — no Navbar/Footer
 const FULLSCREEN_PAGES = [
   'gateway', 'login', 'register-citizen', 'register-volunteer',
-  'otp-verify', 'success', 'forgot-password'
+  'otp-verify', 'success', 'forgot-password','admin-login', 'admin-dashboard', 'admin-users', 'admin-user-details'
+
 ];
 
 function PageRenderer({ page, params }) {
@@ -44,6 +49,10 @@ function PageRenderer({ page, params }) {
     case 'request-details':    return <RequestDetailsPage id={params?.id} />;
     case 'settings':           return <SettingsPage />;
     case 'guest-track':        return <GuestTrackPage trackingId={params?.trackingId} guestToken={params?.guestToken} />;
+    case 'admin-login':        return <AdminLoginPage />;
+    case 'admin-dashboard':    return <AdminDashboardPage />;
+    case 'admin-users':        return <AdminUsersPage     />;
+    case 'admin-user-details': return <AdminUserDetailsPage />;
     default:                   return <HomePage />;
   }
 }
@@ -55,7 +64,7 @@ export default function App() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       {/* Fullscreen auth pages have no navbar, so the theme switch floats top-right */}
-      {isFullscreen && <ThemeToggle floating />}
+      {isFullscreen && (!currentPage.startsWith('admin-') || currentPage === 'admin-login') && <ThemeToggle floating />}
       {!isFullscreen && <Navbar />}
       <main style={{ flex: 1 }}>
         <PageRenderer page={currentPage} params={pageParams} />

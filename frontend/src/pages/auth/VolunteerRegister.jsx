@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
-import { InputField, AlertBanner, ErrorSummary } from '../../components/UI';
+import { InputField, AlertBanner, ErrorSummary, MultiSelectDropdown } from '../../components/UI';
 import { useFormValidation } from '../../hooks/useFormValidation';
 import {
   validateName, validateUsername, validateEmail, validatePhone, validatePlace,
@@ -15,7 +15,7 @@ export default function VolunteerRegister() {
   const f = useFormValidation(
     {
       first_name: '', last_name: '', username: '', email: '', phone_number: '', city: '', address: '',
-      skills: 'Water Rescue, First Aid', vehicle_type: 'Two-Wheeler', experience_notes: '',
+      skills: 'Water Rescue, First Aid', vehicle_type: '', experience_notes: '',
       password: '', confirm_password: ''
     },
     {
@@ -44,7 +44,8 @@ export default function VolunteerRegister() {
     'Search & Extrication'
   ];
 
-  const vehicleOptions = ['None', 'Two-Wheeler', '4x4 Off-Road Jeep', 'Rescue Boat', 'Car / Van', 'Ambulance'];
+  // 'None' is no longer a tick-box: an empty selection already means no vehicle
+  const vehicleOptions = ['Two-Wheeler', '4x4 Off-Road Jeep', 'Rescue Boat', 'Car / Van', 'Ambulance'];
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -183,19 +184,16 @@ export default function VolunteerRegister() {
             {f.errors.skills && <div role="alert" style={{ fontSize: 12, color: 'var(--red-text)', marginTop: 6 }}>{f.errors.skills}</div>}
           </div>
 
-          {/* Vehicle Type Dropdown */}
+          {/* A volunteer can be reached by more than one vehicle (a person or a small group),
+              so this is a checkbox dropdown, not a single-choice one */}
           <div style={{ marginBottom: 18 }}>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 6 }}>
-              DEPLOYABLE VEHICLE CAPACITY
-            </label>
-            <select
-              {...f.bind('vehicle_type')}
-              className="input-field"
-            >
-              {vehicleOptions.map((v) => (
-                <option key={v} value={v}>{v}</option>
-              ))}
-            </select>
+            <MultiSelectDropdown
+              label="DEPLOYABLE VEHICLE CAPACITY"
+              placeholder="Select the vehicle(s) you can respond with..."
+              options={vehicleOptions}
+              value={formData.vehicle_type}
+              onChange={(next) => f.setValue('vehicle_type', next)}
+            />
           </div>
 
           <InputField
@@ -206,7 +204,7 @@ export default function VolunteerRegister() {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
             <InputField
-              label="PASSWORD (MIN. 8 CHARS)"
+              label="PASSWORD"
               type="password"
               placeholder="••••••••••••"
               required

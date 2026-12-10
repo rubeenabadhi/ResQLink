@@ -22,7 +22,7 @@ services:
       timeout: 5s
       retries: 5
 
-  # Redis (cache / future background jobs)
+  # Redis: message broker for Celery (and available for caching later)
   redis:
     image: redis:7-alpine
     container_name: resqlink_redis
@@ -31,6 +31,38 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+
+  # Celery worker: sends OTP e-mails in the background so API requests return instantly.
+  # Needs the SAME database and e-mail settings as `backend`, because the task it runs
+  # (send_otp_email_task) reads the OTP row from Postgres and then sends the e-mail itself.
+  celery_worker:
+    build:
+      context: ./backend
+    container_name: resqlink_celery
+    restart: on-failure
+    command: celery -A config worker --loglevel=info
+    volumes:
+      - ./backend:/app
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-resqlink-dev-only-change-me}
+      - DB_NAME=${DB_NAME:-resqlink_db}
+      - DB_USER=${DB_USER:-resqlink_user}
+      - DB_PASSWORD=${DB_PASSWORD:-change-this-password}
+      - DB_HOST=db
+      - DB_PORT=5432
+      - EMAIL_BACKEND=${EMAIL_BACKEND}
+      - EMAIL_HOST=${EMAIL_HOST}
+      - EMAIL_PORT=${EMAIL_PORT}
+      - EMAIL_USE_TLS=${EMAIL_USE_TLS}
+      - EMAIL_HOST_USER=${EMAIL_HOST_USER}
+      - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD}
+      - DEFAULT_FROM_EMAIL=${EMAIL_HOST_USER}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
   # Django backend: runs migrations on start, then the dev server
   backend:
@@ -49,14 +81,13 @@ services:
       - "8000:8000"
     environment:
       - DEBUG=True
-      - SECRET_KEY=${SECRET_KEY:-django-insecure-resqnet-week1-emergency-coordination-secret-key-2026}
-      # Must match the db service above
+      - SECRET_KEY=${SECRET_KEY:-django-insecure-resqlink-dev-only-change-me}
       - DB_NAME=${DB_NAME:-resqlink_db}
       - DB_USER=${DB_USER:-resqlink_user}
       - DB_PASSWORD=${DB_PASSWORD:-change-this-password}
       - DB_HOST=db
       - DB_PORT=5432
-      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
       - ALLOWED_HOSTS=localhost,127.0.0.1,backend
       - EMAIL_BACKEND=${EMAIL_BACKEND}
       - EMAIL_HOST=${EMAIL_HOST}

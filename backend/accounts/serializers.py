@@ -1,23 +1,88 @@
-import re
+
+import secrets
 import time
+
 from django.conf import settings
-from django.contrib.auth import authenticate, get_user_model
-from django.utils import timezone
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import F
 from rest_framework import serializers
-from .jwt_auth import decode_jwt, generate_tokens_for_user, encode_jwt
-from .models import UserRole, EmailOTP
-from .utils import create_and_send_otp
+
 from . import validators as v
+from .auth_helpers import authenticate_by_identifier
+from .jwt_auth import decode_jwt, encode_jwt, generate_tokens_for_user
+from .models import EmailOTP, UserRole
+from .utils import create_and_send_otp, resend_wait_seconds
 
 User = get_user_model()
 
+# (nothing saved yet, code expired, wrong code) - the text the user sees for each OTP purpose
+OTP_MESSAGES = {
+    EmailOTP.PURPOSE_REGISTRATION: (
+        'No active registration OTP found. Please request a new one.',
+        'This OTP has expired. Please request a new code.',
+        'Invalid verification code.',
+    ),
+    EmailOTP.PURPOSE_PASSWORD_RESET: (
+        'No password reset request found. Please request a new code.',
+        'This reset code has expired.',
+        'Invalid reset code.',
+    ),
+}
 
-class UserSummarySerializer(serializers.ModelSerializer):
-    role_display = serializers.CharField(source='get_role_display', read_only=True)
+
+def normalize_email(value):
+    """Emails are compared in lower case everywhere (the database lookups use __iexact as well)."""
+    return value.strip().lower()
+
+
+def get_user_by_email(email):
+    """The user with this email, or None. One query, no try/except."""
+    return User.objects.filter(email__iexact=email).first()
+
+
+OTP_LOCKED_MESSAGE = 'Too many wrong attempts. Please request a new code.'
+
+
+def check_resend_cooldown(email, purpose):
+    """Blocks code spamming: one new code per OTP_RESEND_COOLDOWN_SECONDS (matches the frontend timer)."""
+    wait = resend_wait_seconds(email, purpose)
+    if wait:
+        raise serializers.ValidationError({'email': f'Please wait {wait} seconds before requesting another code.'})
+
+
+def verify_otp(email, code, purpose):
+    """
+    Returns the matching OTP record, or raises a ValidationError on {'otp': ...}.
+    Meta.ordering of EmailOTP is newest-first, so .first() is the latest code the user was sent.
+    """
+    missing, expired, invalid = OTP_MESSAGES[purpose]
+    record = EmailOTP.objects.filter(email__iexact=email, purpose=purpose, is_verified=False).first()
+    if record is None:
+        raise serializers.ValidationError({'otp': missing})
+    if record.is_expired():
+        raise serializers.ValidationError({'otp': expired})
+    if record.is_locked():
+        # A 6-digit code has only 1,000,000 values, so unlimited guessing would break it
+        raise serializers.ValidationError({'otp': OTP_LOCKED_MESSAGE})
+    # compare_digest takes the same time for right and wrong codes, so timing cannot leak digits
+    if not secrets.compare_digest(record.otp, code.strip()):
+        # F() increments inside the database, so two parallel guesses cannot both be counted as one
+        EmailOTP.objects.filter(pk=record.pk).update(failed_attempts=F('failed_attempts') + 1)
+        raise serializers.ValidationError({'otp': invalid})
+    return record
+
+
+class AvatarFlagMixin(serializers.Serializer):
+    """Adds has_avatar (the photo itself is private and fetched through its own endpoint)."""
     has_avatar = serializers.SerializerMethodField()
 
     def get_has_avatar(self, obj):
         return bool(obj.avatar)
+
+
+class UserSummarySerializer(AvatarFlagMixin, serializers.ModelSerializer):
+    role_display = serializers.CharField(source='get_role_display', read_only=True)
 
     class Meta:
         model = User
@@ -55,52 +120,38 @@ class AccountFieldRulesMixin:
         return v.clean_phone(value, 'Contact phone') if (value or '').strip() else None
 
 
-class CitizenRegisterSerializer(AccountFieldRulesMixin, serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
-    confirm_password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
+class PasswordConfirmMixin:
+    """
+    Cross-field rule used by every form that has two password boxes.
+    Set `password_field` to the name of the first box ('password' or 'new_password').
+    """
+    password_field = 'password'
 
-    class Meta:
-        model = User
-        fields = [
-            'username', 'email', 'password', 'confirm_password',
-            'first_name', 'last_name', 'phone_number', 'address', 'city',
-            'emergency_contact_name', 'emergency_contact_phone'
-        ]
-        extra_kwargs = {
-            'email': {'required': True}
-        }
-
-    def validate_username(self, value):
-        return v.clean_username(value)
-
-    def validate_password(self, value):
-        return v.check_password_strength(value)
-
-    def validate(self, attrs):
-        if attrs.get('password') != attrs.get('confirm_password'):
-            raise serializers.ValidationError({"confirm_password": "Passwords do not match."})
-        if User.objects.filter(email__iexact=attrs.get('email')).exists():
-            raise serializers.ValidationError({"email": "A user with this email already exists."})
-        return attrs
-
-    def create(self, validated_data):
-        validated_data.pop('confirm_password')
-        password = validated_data.pop('password')
-        user = User(**validated_data)
-        user.role = UserRole.CITIZEN
-        user.is_email_verified = False  # Requires OTP verification
-        user.is_verified = True        # Active citizen status
-        user.set_password(password)
-        user.save()
-
-        # Send Email OTP
-        create_and_send_otp(user.email, purpose=EmailOTP.PURPOSE_REGISTRATION)
-        return user
+    def check_passwords_match(self, attrs):
+        if attrs.get(self.password_field) != attrs.get('confirm_password'):
+            raise serializers.ValidationError({'confirm_password': 'Passwords do not match.'})
 
 
-class VolunteerRegisterSerializer(AccountFieldRulesMixin, serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
-    confirm_password = serializers.CharField(write_only=True, min_length=8, style={'input_type': 'password'})
+# ----------------------------------------------------------------------------
+# Registration
+# ----------------------------------------------------------------------------
+class BaseRegisterSerializer(PasswordConfirmMixin, AccountFieldRulesMixin, serializers.ModelSerializer):
+    """
+    Everything Citizen and Volunteer sign-up have in common. A subclass only says which role it creates
+    and which extra fields it accepts.
+
+    Why `password` and `confirm_password` are declared by hand (the other fields come from the model):
+      * `password` IS a model field, but the automatic version would be readable in the response and has
+        no strength rule. Declaring it makes it write_only (the hash is never sent back).
+      * `confirm_password` does not exist on the model at all, so it must be declared to be accepted.
+    The strength rule itself (8+ characters, upper/lower/number/special) lives in validate_password().
+    """
+    password = serializers.CharField(write_only=True, style={'input_type': 'password'})
+    confirm_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
+
+    # Overridden by the subclasses
+    role = None
+    is_verified = False        # True = usable at once, False = needs Admin approval
 
     class Meta:
         model = User
@@ -108,103 +159,103 @@ class VolunteerRegisterSerializer(AccountFieldRulesMixin, serializers.ModelSeria
             'username', 'email', 'password', 'confirm_password',
             'first_name', 'last_name', 'phone_number', 'address', 'city',
             'emergency_contact_name', 'emergency_contact_phone',
-            'skills', 'vehicle_type', 'experience_notes'
         ]
-        extra_kwargs = {
-            'email': {'required': True},
-            'skills': {'required': True},
-            'phone_number': {'required': True}
-        }
+        extra_kwargs = {'email': {'required': True}}
 
     def validate_username(self, value):
         return v.clean_username(value)
 
+    def validate_email(self, value):
+        email = normalize_email(value)
+        if User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError('A user with this email already exists.')
+        return email
+
     def validate_password(self, value):
         return v.check_password_strength(value)
 
-    def validate_phone_number(self, value):
-        # Volunteers must give a phone number so coordinators can reach them
-        return v.clean_phone(value, 'Phone number')
-
     def validate(self, attrs):
-        if attrs.get('password') != attrs.get('confirm_password'):
-            raise serializers.ValidationError({"confirm_password": "Passwords do not match."})
-        if User.objects.filter(email__iexact=attrs.get('email')).exists():
-            raise serializers.ValidationError({"email": "A user with this email already exists."})
+        self.check_passwords_match(attrs)
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         validated_data.pop('confirm_password')
         password = validated_data.pop('password')
-        user = User(**validated_data)
-        user.role = UserRole.VOLUNTEER
-        user.is_email_verified = False  # Requires OTP verification
-        user.is_verified = False        # Requires Admin/Coordinator approval
-        user.set_password(password)
-        user.save()
-
-        # Send Email OTP
-        create_and_send_otp(user.email, purpose=EmailOTP.PURPOSE_REGISTRATION)
+        user = User.objects.create_user(
+            password=password, role=self.role, is_verified=self.is_verified,
+            is_email_verified=False,                      # becomes True after the OTP step
+            **validated_data,
+        )
+        # Send the code only after the user row is really committed
+        transaction.on_commit(lambda: create_and_send_otp(user.email, EmailOTP.PURPOSE_REGISTRATION))
         return user
 
 
-RegisterSerializer = CitizenRegisterSerializer
+class CitizenRegisterSerializer(BaseRegisterSerializer):
+    role = UserRole.CITIZEN
+    is_verified = True         # a citizen is active as soon as the email is verified
 
 
+class VolunteerRegisterSerializer(BaseRegisterSerializer):
+    role = UserRole.VOLUNTEER
+    is_verified = False        # a volunteer also needs Admin / Coordinator approval
+
+    class Meta(BaseRegisterSerializer.Meta):
+        fields = BaseRegisterSerializer.Meta.fields + ['skills', 'vehicle_type', 'experience_notes']
+        extra_kwargs = {
+            **BaseRegisterSerializer.Meta.extra_kwargs,
+            'skills': {'required': True},
+            'phone_number': {'required': True},    # coordinators must be able to call a volunteer
+        }
+
+    def validate_phone_number(self, value):
+        return v.clean_phone(value, 'Phone number')
+
+
+# ----------------------------------------------------------------------------
+# OTP, password reset, login, tokens
+# ----------------------------------------------------------------------------
 class VerifyEmailOTPSerializer(serializers.Serializer):
     email = serializers.EmailField()
     otp = serializers.CharField(max_length=6, min_length=6)
 
     def validate(self, attrs):
-        email = attrs.get('email').strip().lower()
-        otp = attrs.get('otp').strip()
+        email = normalize_email(attrs['email'])
+        user = get_user_by_email(email)
+        if user is None:
+            raise serializers.ValidationError({'email': 'User with this email not found.'})
 
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
-            raise serializers.ValidationError({"email": "User with this email not found."})
+        # verify_otp() is called OUTSIDE any atomic block: on a wrong guess it counts the attempt
+        # (an UPDATE that must survive), then raises. Wrapping this in @transaction.atomic would
+        # undo that UPDATE together with the raised error, and the attempt limit would never bite.
+        record = verify_otp(email, attrs['otp'], EmailOTP.PURPOSE_REGISTRATION)
 
-        try:
-            otp_record = EmailOTP.objects.filter(
-                email__iexact=email,
-                purpose=EmailOTP.PURPOSE_REGISTRATION,
-                is_verified=False
-            ).latest('created_at')
-        except EmailOTP.DoesNotExist:
-            raise serializers.ValidationError({"otp": "No active registration OTP found. Please request a new one."})
+        with transaction.atomic():
+            record.is_verified = True
+            record.save(update_fields=['is_verified'])
+            user.is_email_verified = True
+            user.save(update_fields=['is_email_verified', 'updated_at'])
 
-        if otp_record.is_expired():
-            raise serializers.ValidationError({"otp": "This OTP has expired. Please request a new code."})
-
-        if otp_record.otp != otp:
-            raise serializers.ValidationError({"otp": "Invalid verification code."})
-
-        # Mark verified
-        otp_record.is_verified = True
-        otp_record.save()
-
-        user.is_email_verified = True
-        user.save()
-
-        tokens = generate_tokens_for_user(user)
         return {
-            "message": "Email address verified successfully.",
-            "user": UserSummarySerializer(user).data,
-            "tokens": tokens
+            'message': 'Email address verified successfully.',
+            'user': UserSummarySerializer(user).data,
+            'tokens': generate_tokens_for_user(user),
         }
 
 
 class ResendOTPSerializer(serializers.Serializer):
     email = serializers.EmailField()
-    purpose = serializers.ChoiceField(
-        choices=EmailOTP.PURPOSE_CHOICES,
-        default=EmailOTP.PURPOSE_REGISTRATION
-    )
+    purpose = serializers.ChoiceField(choices=EmailOTP.PURPOSE_CHOICES, default=EmailOTP.PURPOSE_REGISTRATION)
+
+    def validate_email(self, value):
+        email = normalize_email(value)
+        if get_user_by_email(email) is None:
+            raise serializers.ValidationError('No account found with this email.')
+        return email
 
     def validate(self, attrs):
-        email = attrs.get('email').strip().lower()
-        if not User.objects.filter(email__iexact=email).exists():
-            raise serializers.ValidationError({"email": "No account found with this email."})
+        check_resend_cooldown(attrs['email'], attrs['purpose'])
         return attrs
 
 
@@ -212,139 +263,94 @@ class ForgotPasswordRequestSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
     def validate(self, attrs):
-        email = attrs.get('email').strip().lower()
-        try:
-            user = User.objects.get(email__iexact=email)
-            attrs['user'] = user
-        except User.DoesNotExist:
-            raise serializers.ValidationError({"email": "No account registered with this email address."})
+        user = get_user_by_email(normalize_email(attrs['email']))
+        if user is None:
+            raise serializers.ValidationError({'email': 'No account registered with this email address.'})
+        check_resend_cooldown(user.email, EmailOTP.PURPOSE_PASSWORD_RESET)
+        attrs['user'] = user
         return attrs
 
 
-class ResetPasswordWithOTPSerializer(serializers.Serializer):
+class ResetPasswordWithOTPSerializer(PasswordConfirmMixin, serializers.Serializer):
+    password_field = 'new_password'
+
     email = serializers.EmailField()
     otp = serializers.CharField(max_length=6, min_length=6)
-    new_password = serializers.CharField(min_length=8, write_only=True, style={'input_type': 'password'})
-    confirm_password = serializers.CharField(min_length=8, write_only=True, style={'input_type': 'password'})
+    new_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
+    confirm_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
 
     def validate_new_password(self, value):
         return v.check_password_strength(value)
 
     def validate(self, attrs):
-        if attrs.get('new_password') != attrs.get('confirm_password'):
-            raise serializers.ValidationError({"confirm_password": "Passwords do not match."})
-
-        email = attrs.get('email').strip().lower()
-        otp = attrs.get('otp').strip()
-
-        try:
-            user = User.objects.get(email__iexact=email)
-            attrs['user'] = user
-        except User.DoesNotExist:
-            raise serializers.ValidationError({"email": "User not found."})
-
-        try:
-            otp_record = EmailOTP.objects.filter(
-                email__iexact=email,
-                purpose=EmailOTP.PURPOSE_PASSWORD_RESET,
-                is_verified=False
-            ).latest('created_at')
-        except EmailOTP.DoesNotExist:
-            raise serializers.ValidationError({"otp": "No password reset request found. Please request a new code."})
-
-        if otp_record.is_expired():
-            raise serializers.ValidationError({"otp": "This reset code has expired."})
-
-        if otp_record.otp != otp:
-            raise serializers.ValidationError({"otp": "Invalid reset code."})
-
-        attrs['otp_record'] = otp_record
+        self.check_passwords_match(attrs)
+        email = normalize_email(attrs['email'])
+        user = get_user_by_email(email)
+        if user is None:
+            raise serializers.ValidationError({'email': 'User not found.'})
+        attrs['user'] = user
+        attrs['otp_record'] = verify_otp(email, attrs['otp'], EmailOTP.PURPOSE_PASSWORD_RESET)
         return attrs
 
+    @transaction.atomic
     def save(self):
         user = self.validated_data['user']
-        otp_record = self.validated_data['otp_record']
-
         user.set_password(self.validated_data['new_password'])
-        user.save()
-
+        user.save(update_fields=['password', 'updated_at'])
+        otp_record = self.validated_data['otp_record']
         otp_record.is_verified = True
-        otp_record.save()
+        otp_record.save(update_fields=['is_verified'])
         return user
 
 
 class LoginSerializer(serializers.Serializer):
-    username = serializers.CharField()
+    username = serializers.CharField()      # the box accepts a username OR an email
     password = serializers.CharField(write_only=True, style={'input_type': 'password'})
 
     def validate(self, attrs):
-        username = attrs.get('username')
-        password = attrs.get('password')
-
-        user = None
-        if '@' in username:
-            try:
-                user_obj = User.objects.get(email__iexact=username)
-                user = authenticate(username=user_obj.username, password=password)
-            except (User.DoesNotExist, User.MultipleObjectsReturned):
-                pass
-        else:
-            user = authenticate(username=username, password=password)
-
-        if not user:
-            raise serializers.ValidationError({"detail": "Invalid username or password."})
-
+        # Q(username__iexact) | Q(email__iexact) inside authenticate_by_identifier: one query, no '@' guessing
+        user = authenticate_by_identifier(attrs['username'], attrs['password'])
+        # Same message for "no such user" and "wrong password" so nobody can probe which accounts exist
+        if user is None:
+            raise serializers.ValidationError({'detail': 'Invalid username or password.'})
         if not user.is_active:
-            raise serializers.ValidationError({"detail": "This user account is disabled."})
-
-        tokens = generate_tokens_for_user(user)
-        return {
-            'user': UserSummarySerializer(user).data,
-            'tokens': tokens
-        }
+            raise serializers.ValidationError({'detail': 'This user account is disabled.'})
+        return {'user': UserSummarySerializer(user).data, 'tokens': generate_tokens_for_user(user)}
 
 
 class RefreshTokenSerializer(serializers.Serializer):
     refresh = serializers.CharField()
 
     def validate(self, attrs):
-        refresh_token = attrs.get('refresh')
-        payload = decode_jwt(refresh_token)
-
+        payload = decode_jwt(attrs['refresh'])
         if payload.get('token_type') != 'refresh':
-            raise serializers.ValidationError({"refresh": "Provided token is not a refresh token."})
+            raise serializers.ValidationError({'refresh': 'Provided token is not a refresh token.'})
 
-        user_id = payload.get('user_id')
-        try:
-            user = User.objects.get(id=user_id)
-        except User.DoesNotExist:
-            raise serializers.ValidationError({"refresh": "User associated with token not found."})
-
+        user = User.objects.filter(id=payload.get('user_id')).first()
+        if user is None:
+            raise serializers.ValidationError({'refresh': 'User associated with token not found.'})
         if not user.is_active:
-            raise serializers.ValidationError({"refresh": "User account is disabled."})
+            raise serializers.ValidationError({'refresh': 'User account is disabled.'})
 
         now = int(time.time())
         access_lifetime = getattr(settings, 'JWT_ACCESS_TOKEN_LIFETIME_SECONDS', 60 * 60)
-        new_access_payload = {
-            'token_type': 'access',
-            'user_id': str(user.id),
-            'username': user.username,
-            'email': user.email,
-            'role': user.role,
-            'iat': now,
-            'exp': now + access_lifetime,
-        }
-
         return {
-            'access': encode_jwt(new_access_payload)
+            'access': encode_jwt({
+                'token_type': 'access',
+                'user_id': str(user.id),
+                'username': user.username,
+                'email': user.email,
+                'role': user.role,
+                'iat': now,
+                'exp': now + access_lifetime,
+            })
         }
 
 
-class UserProfileSerializer(AccountFieldRulesMixin, serializers.ModelSerializer):
+class UserProfileSerializer(AvatarFlagMixin, AccountFieldRulesMixin, serializers.ModelSerializer):
     role_display = serializers.CharField(source='get_role_display', read_only=True)
     # Short human-friendly ID shown on the profile (derived from the UUID, never stored)
     citizen_code = serializers.SerializerMethodField()
-    has_avatar = serializers.SerializerMethodField()
     has_password = serializers.SerializerMethodField()
 
     class Meta:
@@ -361,9 +367,6 @@ class UserProfileSerializer(AccountFieldRulesMixin, serializers.ModelSerializer)
             'id', 'citizen_code', 'has_avatar', 'has_password', 'username', 'email', 'role', 'role_display',
             'is_email_verified', 'is_verified', 'created_at', 'updated_at'
         ]
-
-    def get_has_avatar(self, obj):
-        return bool(obj.avatar)
 
     def get_has_password(self, obj):
         # False for Google-only accounts (they never set a password)
@@ -408,7 +411,6 @@ class GoogleAuthSerializer(serializers.Serializer):
     access_token = serializers.CharField(write_only=True)
 
     def validate(self, attrs):
-        import secrets
         from .google_auth import verify_google_access_token, GoogleAuthError
 
         try:
@@ -417,9 +419,8 @@ class GoogleAuthSerializer(serializers.Serializer):
             raise serializers.ValidationError({"detail": str(exc)})
 
         email = google['email']
-        try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
+        user = get_user_by_email(email)
+        if user is None:
             # First Google sign-in = new Citizen (email already verified by Google)
             username = email.split('@')[0] + "_" + secrets.token_hex(2)
             user = User.objects.create_user(
@@ -447,8 +448,9 @@ class GoogleAuthSerializer(serializers.Serializer):
         }
 
 
-class ChangePasswordSerializer(serializers.Serializer):
+class ChangePasswordSerializer(PasswordConfirmMixin, serializers.Serializer):
     """Logged-in user changes their own password (must prove they know the current one)."""
+    password_field = 'new_password'
     current_password = serializers.CharField(write_only=True, required=False, allow_blank=True, style={'input_type': 'password'})
     new_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
     confirm_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
@@ -467,8 +469,7 @@ class ChangePasswordSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'current_password': 'Current password is incorrect.'})
             if current == attrs['new_password']:
                 raise serializers.ValidationError({'new_password': 'New password must be different from the current one.'})
-        if attrs['new_password'] != attrs['confirm_password']:
-            raise serializers.ValidationError({'confirm_password': 'Passwords do not match.'})
+        self.check_passwords_match(attrs)
         return attrs
 
     def save(self):

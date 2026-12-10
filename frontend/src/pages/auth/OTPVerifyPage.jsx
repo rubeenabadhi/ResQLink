@@ -4,6 +4,12 @@ import { api } from '../../api/client';
 import { AlertBanner } from '../../components/UI';
 import { CheckCircle2, ArrowRight, RotateCw, Mail } from 'lucide-react';
 
+// OTP is valid for 10 minutes on the server (accounts/utils.py). The resend button waits 60 seconds.
+const OTP_VALID_SECONDS = 600;
+const RESEND_WAIT_SECONDS = 60;
+// 605 -> "10:05"
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
 export default function OTPVerifyPage() {
   const { pageParams, navigateTo, handleLoginSuccess } = useAuth();
   const email = pageParams?.email || '';
@@ -16,6 +22,18 @@ export default function OTPVerifyPage() {
   const [resending, setResending] = useState(false);
   const [resendMsg, setResendMsg] = useState('');
   const inputRefs = useRef([]);
+  // Two countdowns: how long the code stays valid, and how long before "Resend" is allowed again
+  const [expiresIn, setExpiresIn] = useState(OTP_VALID_SECONDS);
+  const [cooldown, setCooldown] = useState(RESEND_WAIT_SECONDS);
+
+  // Tick once per second; both counters stop at 0
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setExpiresIn((s) => (s > 0 ? s - 1 : 0));
+      setCooldown((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (inputRefs.current[0]) {
@@ -57,6 +75,10 @@ export default function OTPVerifyPage() {
   const handleVerify = async (e) => {
     if (e) e.preventDefault();
     const otp = digits.join('');
+    if (expiresIn === 0) {
+      setError('This code has expired. Please request a new one.');
+      return;
+    }
     if (otp.length !== 6) {
       setError('Please enter all 6 digits of the OTP.');
       return;
@@ -83,6 +105,7 @@ export default function OTPVerifyPage() {
   };
 
   const handleResend = async () => {
+    if (cooldown > 0) return; // too early: the button is disabled, this is just a safety check
     setResending(true);
     setResendMsg('');
     setError('');
@@ -90,6 +113,11 @@ export default function OTPVerifyPage() {
     try {
       await api.resendOTP(email, 'REGISTRATION');
       setResendMsg('A new 6-digit OTP code has been dispatched to your email.');
+      // Fresh code: restart both timers, clear the old digits and focus the first box
+      setExpiresIn(OTP_VALID_SECONDS);
+      setCooldown(RESEND_WAIT_SECONDS);
+      setDigits(['', '', '', '', '', '']);
+      inputRefs.current[0]?.focus();
     } catch (err) {
       setError(err.message || 'Failed to resend OTP.');
     } finally {
@@ -188,9 +216,14 @@ export default function OTPVerifyPage() {
               ))}
             </div>
 
+            {/* Time left before the code expires */}
+            <div style={{ fontSize: 13, marginBottom: 14, fontWeight: 600, color: expiresIn === 0 ? 'var(--red-text)' : expiresIn <= 60 ? 'var(--amber-text)' : 'var(--text-2)' }}>
+              {expiresIn === 0 ? 'Code expired. Request a new one below.' : `Code expires in ${mmss(expiresIn)}`}
+            </div>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || expiresIn === 0}
               className="btn-success"
               style={{ width: '100%', padding: '13px', fontSize: 15, marginBottom: 18 }}
             >
@@ -202,19 +235,19 @@ export default function OTPVerifyPage() {
               <button
                 type="button"
                 onClick={handleResend}
-                disabled={resending}
+                disabled={resending || cooldown > 0}
                 style={{
                   background: 'none',
                   border: 'none',
-                  color: 'var(--royal-text)',
+                  color: cooldown > 0 ? 'var(--text-3)' : 'var(--royal-text)',
                   fontWeight: 700,
-                  cursor: 'pointer',
+                  cursor: cooldown > 0 ? 'not-allowed' : 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 4
                 }}
               >
-                <RotateCw size={12} /> {resending ? 'Sending...' : 'Resend Code'}
+                <RotateCw size={12} /> {resending ? 'Sending...' : cooldown > 0 ? `Resend Code in ${mmss(cooldown)}` : 'Resend Code'}
               </button>
             </div>
           </form>

@@ -49,7 +49,8 @@ class AccountsAuthTests(TestCase):
 
     def test_citizen_registration_and_email_otp_flow(self):
         # 1. Register Citizen
-        res = self.client.post(self.register_citizen_url, self.citizen_data, format='json')
+        with self.captureOnCommitCallbacks(execute=True):   # the OTP e-mail is sent after the commit
+            res = self.client.post(self.register_citizen_url, self.citizen_data, format='json')
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
 
         user = User.objects.get(username="citizen_rahul")
@@ -79,7 +80,8 @@ class AccountsAuthTests(TestCase):
 
     def test_forgot_and_reset_password_with_otp(self):
         # Create user
-        self.client.post(self.register_citizen_url, self.citizen_data, format='json')
+        with self.captureOnCommitCallbacks(execute=True):   # the OTP e-mail is sent after the commit
+            self.client.post(self.register_citizen_url, self.citizen_data, format='json')
 
         # Request reset OTP
         forgot_res = self.client.post(self.forgot_pw_url, {"email": "rahul@example.com"}, format='json')
@@ -104,7 +106,8 @@ class AccountsAuthTests(TestCase):
         self.assertEqual(login_res.status_code, status.HTTP_200_OK)
 
     def test_volunteer_registration_requires_verification(self):
-        response = self.client.post(self.register_volunteer_url, self.volunteer_data, format='json')
+        with self.captureOnCommitCallbacks(execute=True):   # the OTP e-mail is sent after the commit
+            response = self.client.post(self.register_volunteer_url, self.volunteer_data, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertIn("user", response.data)
         self.assertEqual(response.data["user"]["role"], "VOLUNTEER")
@@ -120,7 +123,8 @@ class AccountsAuthTests(TestCase):
         )
         self.assertEqual(admin.role, UserRole.ADMIN)
 
-        self.client.post(self.register_volunteer_url, self.volunteer_data, format='json')
+        with self.captureOnCommitCallbacks(execute=True):   # the OTP e-mail is sent after the commit
+            self.client.post(self.register_volunteer_url, self.volunteer_data, format='json')
         volunteer = User.objects.get(username="volunteer_vineeth")
 
         admin_login = self.client.post(self.login_url, {

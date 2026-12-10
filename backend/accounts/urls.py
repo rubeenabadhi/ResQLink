@@ -17,6 +17,14 @@ from .views import (
     AdminVerifyVolunteerView,
     AdminDashboardStatsView,
 )
+from .admin_api import (
+    AdminLoginView,
+    AdminDashboardView,
+    AdminUserListView,
+    AdminUserDetailView,
+    AdminBlockUserView,
+    AdminUnblockUserView,
+)
 
 app_name = 'accounts'
 
@@ -48,4 +56,10 @@ urlpatterns = [
     path('admin/volunteers/', AdminVolunteerListView.as_view(), name='admin-volunteers-list'),
     path('admin/volunteers/<uuid:pk>/verify/', AdminVerifyVolunteerView.as_view(), name='admin-verify-volunteer'),
     path('admin/stats/', AdminDashboardStatsView.as_view(), name='admin-stats'),
+    path('admin/login/', AdminLoginView.as_view(), name='admin-login'),
+    path('admin/dashboard/', AdminDashboardView.as_view(), name='admin-dashboard'),
+    path('admin/users/', AdminUserListView.as_view(), name='admin-users'),
+    path('admin/users/<uuid:pk>/', AdminUserDetailView.as_view(), name='admin-user-detail'),
+    path('admin/users/<uuid:pk>/block/', AdminBlockUserView.as_view(), name='admin-user-block'),
+    path('admin/users/<uuid:pk>/unblock/', AdminUnblockUserView.as_view(), name='admin-user-unblock'),
 ]

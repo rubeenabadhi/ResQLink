@@ -3,6 +3,11 @@
 
 /* ---------- Design tokens: LIGHT (default) ---------- */
 :root {
+  /* Status chip colour for ASSIGNED: copied from the royal tokens at the root, so a page that
+     re-themes --royal-* (the green track pages) does not change it */
+  --st-assigned-bg: var(--royal-soft);
+  --st-assigned-text: var(--royal-text);
+  --st-assigned-border: var(--border-primary);
   /* Official brand colours */
   --navy: #102C4E;          /* Deep Navy */
   --royal: #1D4E89;         /* Royal Blue */

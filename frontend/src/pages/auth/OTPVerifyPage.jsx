@@ -11,7 +11,7 @@ const RESEND_WAIT_SECONDS = 60;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 export default function OTPVerifyPage() {
-  const { pageParams, navigateTo, handleLoginSuccess } = useAuth();
+  const { pageParams, navigateTo, handleLoginSuccess, homeFor } = useAuth();
   const email = pageParams?.email || '';
   const role = pageParams?.role || 'CITIZEN';
 
@@ -169,7 +169,7 @@ export default function OTPVerifyPage() {
               Redirecting to your dashboard...
             </div>
             <button
-              onClick={() => navigateTo('dashboard')}
+              onClick={() => navigateTo(homeFor(role))}
               className="btn-success"
               style={{ width: '100%' }}
             >

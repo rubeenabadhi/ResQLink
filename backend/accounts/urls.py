@@ -12,9 +12,11 @@ from .views import (
     UserProfileView,
     AvatarView,
     ChangePasswordView,
+    DeleteAccountView,
     LogoutView,
     AdminVolunteerListView,
     AdminVerifyVolunteerView,
+    AdminRejectVolunteerView,
     AdminDashboardStatsView,
 )
 from .admin_api import (
@@ -50,11 +52,13 @@ urlpatterns = [
     path('profile/', UserProfileView.as_view(), name='profile'),
     path('profile/avatar/', AvatarView.as_view(), name='profile-avatar'),
     path('change-password/', ChangePasswordView.as_view(), name='change-password'),
+    path('delete-account/', DeleteAccountView.as_view(), name='delete-account'),
     path('logout/', LogoutView.as_view(), name='logout'),
 
     # Admin Endpoints
     path('admin/volunteers/', AdminVolunteerListView.as_view(), name='admin-volunteers-list'),
     path('admin/volunteers/<uuid:pk>/verify/', AdminVerifyVolunteerView.as_view(), name='admin-verify-volunteer'),
+    path('admin/volunteers/<uuid:pk>/reject/', AdminRejectVolunteerView.as_view(), name='admin-reject-volunteer'),
     path('admin/stats/', AdminDashboardStatsView.as_view(), name='admin-stats'),
     path('admin/login/', AdminLoginView.as_view(), name='admin-login'),
     path('admin/dashboard/', AdminDashboardView.as_view(), name='admin-dashboard'),

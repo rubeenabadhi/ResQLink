@@ -11,7 +11,18 @@ import {
 } from 'lucide-react';
 
 // Quick tags add a short note to the situation text with one tap
-const QUICK_TAGS = ['Elderly present', 'Children under 10', 'Power lines down', 'Structural damage'];
+const QUICK_TAGS = [
+  'Elderly present',
+  'Children under 10',
+  'Pregnant woman',
+  'Medical / Bleeding',
+  'Trapped inside',
+  'Rising water',
+  'Power lines down',
+  'Road blocked',
+  'Structural damage',
+  'Need drinking water',
+];
 const MAX_PHOTOS = 3;
 const MAX_PHOTO_MB = 5;
 

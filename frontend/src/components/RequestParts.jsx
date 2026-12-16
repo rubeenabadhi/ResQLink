@@ -8,13 +8,14 @@ export const PAGE_MAX = 1200;
 
 // ── Shared colours for status and severity chips ────────────────────────────
 export const STATUS_STYLE = {
-  RESOLVED: { bg: 'var(--green-soft)', color: 'var(--green-text)', border: 'var(--border-green)' },
-  CANCELLED: { bg: 'var(--surface-3)', color: 'var(--text-3)', border: 'var(--border)' },
-  IN_PROGRESS: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  ASSIGNED: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  VERIFIED: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  ACKNOWLEDGED: { bg: 'var(--royal-soft)', color: 'var(--royal-text)', border: 'var(--border-primary)' },
-  DEFAULT: { bg: 'var(--amber-soft)', color: 'var(--amber-text)', border: 'var(--border-amber)' },
+  REPORTED:     { bg: 'var(--amber-soft)',  color: 'var(--amber-text)',  border: 'var(--border-amber)' },    // waiting for review
+  VERIFIED:     { bg: 'var(--violet-soft)', color: 'var(--violet-text)', border: 'var(--border-violet)' },   // checked by an admin
+  ACKNOWLEDGED: { bg: 'var(--violet-soft)', color: 'var(--violet-text)', border: 'var(--border-violet)' },
+  ASSIGNED:     { bg: 'var(--st-assigned-bg)', color: 'var(--st-assigned-text)', border: 'var(--st-assigned-border)' },  // a team is assigned
+  IN_PROGRESS:  { bg: 'var(--teal-soft)',   color: 'var(--teal-text)',   border: 'var(--border-teal)' },     // team is on the job
+  RESOLVED:     { bg: 'var(--green-soft)',  color: 'var(--green-text)',  border: 'var(--border-green)' },    // finished
+  CANCELLED:    { bg: 'var(--surface-3)',   color: 'var(--text-3)',      border: 'var(--border)' },          // closed without help
+  DEFAULT:      { bg: 'var(--amber-soft)',  color: 'var(--amber-text)',  border: 'var(--border-amber)' },
 };
 export const SEVERITY_STYLE = {
   CRITICAL: { bg: 'var(--red-soft)', color: 'var(--red-text)', border: 'var(--border-critical)' },
@@ -50,6 +51,26 @@ export function RequestStyles() {
         .rq-steps { grid-template-columns: 1fr; }
       }
       @media print { nav, footer, .no-print { display: none !important; } }
+
+      /* Green "track" theme: add className="rq-green" to the page wrapper.
+         Cards get a teal border, a thin green top line and a soft shadow; blue accents turn teal. */
+      .rq-green {
+        --royal-text: var(--teal-text);
+        --border-primary: var(--border-teal);
+        background: linear-gradient(180deg, var(--teal-soft) 0, var(--bg) 340px) !important;
+      }
+      .rq-green .rq-panel {
+        position: relative; overflow: hidden;
+        border-color: var(--border-teal) !important;
+        box-shadow: 0 1px 2px rgba(15, 118, 110, 0.06), 0 8px 22px rgba(15, 118, 110, 0.07) !important;
+      }
+      .rq-green .rq-panel::before {
+        content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+        background: linear-gradient(90deg, var(--teal), var(--green));
+      }
+      .rq-green .rq-panel-title { color: var(--teal-text) !important; }
+      .rq-green .btn-outline { border-color: var(--border-teal); color: var(--teal-text); }
+      .rq-green .btn-outline:hover:not(:disabled) { background: var(--teal-soft); }
     `}</style>
   );
 }
@@ -57,10 +78,10 @@ export function RequestStyles() {
 // ── White card with a small caps title ──────────────────────────────────────
 export function Panel({ title, badge, children, style, className }) {
   return (
-    <section className={className} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: '18px 20px', boxShadow: 'var(--shadow-sm)', ...style }}>
+    <section className={['rq-panel', className].filter(Boolean).join(' ')} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: '18px 20px', boxShadow: 'var(--shadow-sm)', ...style }}>
       {(title || badge) && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-2)' }}>{title}</div>
+          <div className="rq-panel-title" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-2)' }}>{title}</div>
           {badge}
         </div>
       )}

@@ -66,6 +66,23 @@ def clean_phone(value, label='Phone number'):
     return digits
 
 
+def ensure_phone_unique(phone, current_phone=None, exclude_pk=None):
+    """
+    A mobile number may belong to ONE account only (checked at registration and when it is changed).
+    `current_phone` / `exclude_pk` let a user keep saving their own profile without tripping on their own number.
+    Emergency-contact numbers are NOT checked: a relative's number can be shared.
+    """
+    if current_phone and phone == current_phone:
+        return phone
+    from django.contrib.auth import get_user_model
+    taken = get_user_model().objects.filter(phone_number=phone)
+    if exclude_pk:
+        taken = taken.exclude(pk=exclude_pk)
+    if taken.exists():
+        raise serializers.ValidationError('This mobile number is already registered with another account. Please use a different number or log in.')
+    return phone
+
+
 def clean_address(value, label='Address', min_len=3):
     value = ' '.join((value or '').split())
     if len(value) < min_len:

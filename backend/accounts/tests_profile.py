@@ -53,3 +53,18 @@ class ProfileApiTests(APITestCase):
         self.assertEqual(self.user.email, 'rahul@example.com')
         self.assertEqual(self.user.role, 'CITIZEN')
         self.assertFalse(self.user.is_verified)
+
+    def test_soft_delete_account_blocks_login_and_tokens(self):
+        bad = self.client.post('/api/accounts/delete-account/', {'password': 'WrongPassword1!'}, format='json')
+        self.assertEqual(bad.status_code, 400)
+
+        res = self.client.post('/api/accounts/delete-account/', {'password': 'Password123!'}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_deleted)
+        self.assertFalse(self.user.is_active)
+        self.assertIsNotNone(self.user.deleted_at)
+
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+        login_res = APIClient().post('/api/accounts/login/', {'username': 'rahul', 'password': 'Password123!'}, format='json')
+        self.assertEqual(login_res.status_code, 400)

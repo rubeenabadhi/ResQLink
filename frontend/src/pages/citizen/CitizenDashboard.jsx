@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useAutoRefresh from '../../hooks/useAutoRefresh.js';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import StatCard from '../../components/StatCard';
@@ -75,6 +76,11 @@ export default function CitizenDashboard() {
       .catch(() => setError('Could not load your requests right now.'))
       .finally(() => setLoading(false));
   }, []);
+
+  // Live: the Active Emergency card and the numbers follow status changes without a reload
+  useAutoRefresh(() => {
+    api.getCitizenHistory().then((data) => setItems(Array.isArray(data) ? data : data?.results || [])).catch(() => {});
+  }, 8000);
 
   const counts = useMemo(() => ({
     total: items.length,
@@ -177,8 +183,9 @@ export default function CitizenDashboard() {
                       );
                     })}
                   </ol>
-                  <button className="btn-outline" onClick={() => navigateTo('my-requests')} style={{ marginTop: 16, padding: '8px 14px', borderRadius: 8, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    View all requests <ChevronRight size={14} />
+                  {/* Opens this active request directly (full details, chat, calls, cancel) */}
+                  <button className="btn-primary" onClick={() => navigateTo('request-details', { id: featured.id })} style={{ marginTop: 16, padding: '8px 16px', borderRadius: 8, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    View Details <ChevronRight size={14} />
                   </button>
                 </div>
                 {featured.latitude != null && featured.longitude != null ? (

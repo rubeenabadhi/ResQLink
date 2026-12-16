@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from PIL import Image, ImageOps
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -13,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from .models import UserRole, EmailOTP
 from .permissions import IsAdminRole
+from .admin_api import BlockUserSerializer   # reused: a rejection is also "a reason why access was refused"
 from .utils import create_and_send_otp
 from .serializers import (
     CitizenRegisterSerializer,
@@ -229,14 +231,60 @@ class AdminVolunteerListView(APIView):
 
 
 class AdminVerifyVolunteerView(APIView):
+    """Approve a volunteer's application. Also lifts any earlier rejection, so a reconsidered
+    applicant is not left blocked after being approved."""
     permission_classes = [IsAdminRole]
 
     def post(self, request, pk):
         volunteer = get_object_or_404(User, pk=pk, role=UserRole.VOLUNTEER)
+        if volunteer.is_verified:
+            return Response({'detail': 'This volunteer is already verified.'}, status=status.HTTP_400_BAD_REQUEST)
+
         volunteer.is_verified = True
-        volunteer.save()
+        # Clear a previous rejection (if any): approving implies the application is reconsidered
+        volunteer.is_active = True
+        volunteer.block_reason = ''
+        volunteer.blocked_at = None
+        volunteer.blocked_by = None
+        volunteer.save(update_fields=[
+            'is_verified', 'is_active', 'block_reason', 'blocked_at', 'blocked_by', 'updated_at',
+        ])
         return Response({
             "message": f"Volunteer '{volunteer.username}' has been successfully verified by Administrator.",
+            "volunteer": VolunteerVerificationSerializer(volunteer).data
+        }, status=status.HTTP_200_OK)
+
+
+class AdminRejectVolunteerView(APIView):
+    """
+    Reject a PENDING volunteer application. Reuses the same is_active/block_reason fields as
+    AdminBlockUserView (a rejection is, mechanically, "access refused with a reason"), so the
+    volunteer cannot log in and the Admin panel's existing block/reason UI shows it correctly.
+    Only applies to volunteers who are still waiting for approval; an already-verified
+    volunteer is suspended through the ordinary Block action instead, not this one.
+    """
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        volunteer = get_object_or_404(User, pk=pk, role=UserRole.VOLUNTEER)
+        if volunteer.is_verified:
+            return Response(
+                {'detail': 'This volunteer is already verified; use Block instead of Reject.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not volunteer.is_active:
+            return Response({'detail': 'This application has already been rejected.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = BlockUserSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        volunteer.is_active = False
+        volunteer.block_reason = serializer.validated_data['reason']
+        volunteer.blocked_at = timezone.now()
+        volunteer.blocked_by = request.user
+        volunteer.save(update_fields=['is_active', 'block_reason', 'blocked_at', 'blocked_by', 'updated_at'])
+        return Response({
+            "message": f"Volunteer '{volunteer.username}' application has been rejected.",
             "volunteer": VolunteerVerificationSerializer(volunteer).data
         }, status=status.HTTP_200_OK)
 
@@ -374,3 +422,49 @@ class ChangePasswordView(APIView):
             serializer.save()
             return Response({'message': 'Password updated successfully.'}, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class DeleteAccountView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        if user.role == UserRole.ADMIN or user.is_superuser:
+            return Response(
+                {'detail': 'Administrator accounts cannot be self-deleted.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if user.has_usable_password():
+            password = request.data.get('password') or ''
+            if not password:
+                return Response({'password': ['Enter your current password to confirm.']}, status=status.HTTP_400_BAD_REQUEST)
+            if not user.check_password(password):
+                return Response({'password': ['Incorrect password.']}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            confirm_text = (request.data.get('confirm_text') or '').strip().upper()
+            if confirm_text != 'DELETE':
+                return Response({'confirm_text': ['Type DELETE to confirm account deletion.']}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Do not leave anybody waiting on an account that is about to disappear:
+        # a citizen's open request or a volunteer's active assignment must be finished first.
+        from emergencies.models import EmergencyRequest, EmergencyStatus, VolunteerOffer
+        closed = [EmergencyStatus.RESOLVED, EmergencyStatus.CANCELLED]
+        if EmergencyRequest.objects.filter(reporter=user, is_deleted=False).exclude(status__in=closed).exists():
+            return Response(
+                {'detail': 'You still have an open emergency request. Cancel it or wait until it is resolved before deleting your account.'},
+                status=status.HTTP_400_BAD_REQUEST)
+        if VolunteerOffer.objects.filter(volunteer=user, status=VolunteerOffer.Status.CONFIRMED).exclude(emergency__status__in=closed).exists():
+            return Response(
+                {'detail': 'You are assigned to an active emergency. Finish the task with the coordinator before deleting your account.'},
+                status=status.HTTP_400_BAD_REQUEST)
+        # Withdraw offers that were still waiting for a decision
+        VolunteerOffer.objects.filter(volunteer=user, status=VolunteerOffer.Status.PENDING).update(status=VolunteerOffer.Status.DECLINED)
+
+        from django.utils import timezone
+        user.is_deleted = True
+        user.deleted_at = timezone.now()
+        user.is_active = False
+        user.is_available = False
+        user.save(update_fields=['is_deleted', 'deleted_at', 'is_active', 'is_available', 'updated_at'])
+        return Response({'message': 'Account deleted successfully.'}, status=status.HTTP_200_OK)

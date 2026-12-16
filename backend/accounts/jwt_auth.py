@@ -8,6 +8,7 @@ import time
 from typing import Dict, Any, Tuple
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
 
@@ -70,6 +71,11 @@ def decode_jwt(token: str, secret: str = None) -> Dict[str, Any]:
 
 def generate_tokens_for_user(user) -> Dict[str, str]:
     now = int(time.time())
+    # Every login (password, Google, email-OTP, admin) issues tokens here, so this is the one place
+    # that records "last login". A queryset update avoids triggering model save signals.
+    login_time = timezone.now()
+    type(user).objects.filter(pk=user.pk).update(last_login=login_time)
+    user.last_login = login_time
     access_lifetime = getattr(settings, 'JWT_ACCESS_TOKEN_LIFETIME_SECONDS', 60 * 60) # 1 hour
     refresh_lifetime = getattr(settings, 'JWT_REFRESH_TOKEN_LIFETIME_SECONDS', 7 * 24 * 60 * 60) # 7 days
 

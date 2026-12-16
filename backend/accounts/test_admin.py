@@ -117,6 +117,29 @@ class AdminUserManagementTests(TestCase):
         self.assertEqual(self.api.get(self.base, {'q': 'nair'}).data['count'], 1)
         self.assertEqual(self.api.get(self.base, {'status': 'pending'}).data['count'], 1)
 
+    def test_volunteer_availability_and_verified_filters(self):
+        # vol1 (set up above) is unverified; is_available defaults to True, so pin it down
+        # explicitly here too — it isn't the one this test is about.
+        self.vol.is_available = False
+        self.vol.save(update_fields=['is_available'])
+        # Add a verified, available one and a verified, unavailable one.
+        verified_available = make_user('vol2', role=UserRole.VOLUNTEER, is_verified=True)
+        verified_available.is_available = True
+        verified_available.save(update_fields=['is_available'])
+        verified_busy = make_user('vol3', role=UserRole.VOLUNTEER, is_verified=True)
+        verified_busy.is_available = False
+        verified_busy.save(update_fields=['is_available'])
+
+        data = self.api.get(self.base, {'role': 'VOLUNTEER', 'availability': 'available'}).data
+        self.assertEqual([u['username'] for u in data['results']], ['vol2'])
+
+        data = self.api.get(self.base, {'role': 'VOLUNTEER', 'status': 'verified'}).data
+        self.assertEqual(sorted(u['username'] for u in data['results']), ['vol2', 'vol3'])
+
+        summary = self.api.get(self.base).data['summary']
+        self.assertEqual(summary['verified_volunteers'], 2)
+        self.assertEqual(summary['available_volunteers'], 1)
+
     def test_pagination_is_capped_and_safe(self):
         data = self.api.get(self.base, {'page_size': 1, 'page': 99}).data
         self.assertEqual(data['pages'], 3)
@@ -167,3 +190,62 @@ class AdminUserManagementTests(TestCase):
         self.api.post(f'{self.base}{self.rahul.id}/block/', reason, format='json')
         self.assertEqual(self.api.post(f'{self.base}{self.rahul.id}/block/', reason, format='json').status_code, 400)
         self.assertEqual(self.api.post(f'{self.base}{self.vol.id}/unblock/').status_code, 400)
+
+
+class AdminVolunteerVerificationTests(TestCase):
+    """Approve / Reject a pending volunteer application."""
+
+    def setUp(self):
+        self.admin = make_user('chief2', role=UserRole.ADMIN, is_staff=True)
+        self.api = client_for(self.admin)
+        self.pending = make_user('newvol', role=UserRole.VOLUNTEER, is_verified=False)
+        self.verify_url = f'/api/accounts/admin/volunteers/{self.pending.id}/verify/'
+        self.reject_url = f'/api/accounts/admin/volunteers/{self.pending.id}/reject/'
+
+    def test_approve_marks_volunteer_verified(self):
+        res = self.api.post(self.verify_url)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.pending.refresh_from_db()
+        self.assertTrue(self.pending.is_verified)
+        self.assertTrue(self.pending.is_active)
+
+    def test_cannot_approve_twice(self):
+        self.api.post(self.verify_url)
+        res = self.api.post(self.verify_url)
+        self.assertEqual(res.status_code, 400)
+
+    def test_reject_requires_a_reason_long_enough(self):
+        res = self.api.post(self.reject_url, {'reason': 'too short'}, format='json')
+        self.assertEqual(res.status_code, 400)
+
+    def test_reject_blocks_login_and_records_who_and_why(self):
+        res = self.api.post(self.reject_url, {'reason': 'Could not verify identity documents'}, format='json')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.pending.refresh_from_db()
+        self.assertFalse(self.pending.is_verified)
+        self.assertFalse(self.pending.is_active)
+        self.assertEqual(self.pending.block_reason, 'Could not verify identity documents')
+        self.assertEqual(self.pending.blocked_by, self.admin)
+        self.assertIsNotNone(self.pending.blocked_at)
+
+        login = APIClient().post('/api/accounts/login/', {'username': 'newvol', 'password': PASSWORD}, format='json')
+        self.assertEqual(login.status_code, 400)
+
+    def test_cannot_reject_twice_or_an_already_verified_volunteer(self):
+        self.api.post(self.reject_url, {'reason': 'Incomplete application details'}, format='json')
+        res = self.api.post(self.reject_url, {'reason': 'Incomplete application details'}, format='json')
+        self.assertEqual(res.status_code, 400)
+
+        other = make_user('newvol2', role=UserRole.VOLUNTEER, is_verified=True)
+        res = self.api.post(f'/api/accounts/admin/volunteers/{other.id}/reject/', {'reason': 'x' * 15}, format='json')
+        self.assertEqual(res.status_code, 400)
+
+    def test_approving_after_an_earlier_rejection_clears_the_rejection(self):
+        self.api.post(self.reject_url, {'reason': 'Incomplete application details'}, format='json')
+        res = self.api.post(self.verify_url)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.pending.refresh_from_db()
+        self.assertTrue(self.pending.is_verified)
+        self.assertTrue(self.pending.is_active)
+        self.assertEqual(self.pending.block_reason, '')
+        self.assertIsNone(self.pending.blocked_by)

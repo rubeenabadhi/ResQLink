@@ -3,11 +3,18 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 import secrets
+import hmac
+import hashlib
+from django.conf import settings
 from django.shortcuts import get_object_or_404
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.throttling import SimpleRateThrottle
 from PIL import Image
-from .models import EmergencyRequest, EmergencyStatusUpdate, EmergencyMedia, IncidentCategory
+from django.db import transaction
+from datetime import timedelta
+from django.db.models import Q
+from django.utils import timezone
+from .models import EmergencyRequest, EmergencyStatus, EmergencyStatusUpdate, EmergencyMedia, IncidentCategory, VolunteerOffer, CallRing
 from . import ai_assist
 from .serializers import (
     CitizenEmergencyCreateSerializer,
@@ -15,8 +22,15 @@ from .serializers import (
     EmergencyDetailSerializer,
     EmergencyListSerializer,
     GuestTrackingSerializer,
-    GuestTrackQuerySerializer
+    GuestTrackQuerySerializer,
+    VolunteerOfferSerializer,
 )
+from accounts.permissions import IsVolunteer
+from accounts.models import UserRole
+
+# An emergency can still take on a volunteer while it is in any of these stages.
+# Once it leaves this list (ASSIGNED onwards) it is no longer "available" to apply for.
+OPEN_STATUSES = [EmergencyStatus.REPORTED, EmergencyStatus.VERIFIED, EmergencyStatus.ACKNOWLEDGED]
 
 
 class _IpThrottle(SimpleRateThrottle):
@@ -87,7 +101,8 @@ class CitizenEmergencyHistoryView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        emergencies = EmergencyRequest.objects.filter(reporter=request.user)
+        # Soft-deleted requests are hidden from the citizen's own history
+        emergencies = EmergencyRequest.objects.filter(reporter=request.user, is_deleted=False)
         serializer = EmergencyListSerializer(emergencies, many=True)
         return Response({
             "count": emergencies.count(),
@@ -103,7 +118,7 @@ class CitizenEmergencyDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-        emergency = get_object_or_404(EmergencyRequest, pk=pk, reporter=request.user)
+        emergency = get_object_or_404(EmergencyRequest, pk=pk, reporter=request.user, is_deleted=False)
         serializer = EmergencyDetailSerializer(emergency)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -263,3 +278,207 @@ class EmergencyMediaUploadView(APIView):
         for f, content_type in checked:
             EmergencyMedia.objects.create(emergency=emergency, image=f, content_type=content_type, size_bytes=f.size)
         return Response({"message": "Photos attached.", "count": emergency.media.count()}, status=status.HTTP_201_CREATED)
+
+
+class AvailableEmergenciesView(APIView):
+    """
+    GET /emergencies/available/
+    Every open (not yet assigned) emergency request, newest first — no filtering, per the
+    Week-2 volunteer-availability workflow: a volunteer browses everything that still needs help
+    and decides for themselves which ones to offer on.
+    """
+    permission_classes = [IsVolunteer]
+
+    def get(self, request):
+        volunteer = request.user
+        if not (volunteer.is_verified and volunteer.is_active):
+            return Response(
+                {"detail": "Your volunteer account is awaiting Admin approval."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        emergencies = EmergencyRequest.objects.filter(status__in=OPEN_STATUSES) \
+            .exclude(volunteer_offers__status=VolunteerOffer.Status.CONFIRMED)
+        serializer = EmergencyListSerializer(emergencies, many=True)
+        return Response({"count": emergencies.count(), "results": serializer.data}, status=status.HTTP_200_OK)
+
+
+class AvailableEmergencyDetailView(APIView):
+    """GET /emergencies/available/<pk>/ — full detail for a volunteer to review before offering."""
+    permission_classes = [IsVolunteer]
+
+    def get(self, request, pk):
+        if not (request.user.is_verified and request.user.is_active):
+            return Response(
+                {"detail": "Your volunteer account is awaiting Admin approval."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        emergency = get_object_or_404(EmergencyRequest, pk=pk)
+        return Response(EmergencyDetailSerializer(emergency).data, status=status.HTTP_200_OK)
+
+
+class VolunteerOfferCreateView(APIView):
+    """
+    POST /emergencies/available/<pk>/offer/
+    The volunteer confirms their availability for one emergency ("Confirm Your Availability").
+    This only records the offer — an Admin still has to confirm it before the volunteer is
+    actually assigned, matching the plan's "overall verification requires an Admin decision".
+    """
+    permission_classes = [IsVolunteer]
+
+    def post(self, request, pk):
+        volunteer = request.user
+        if not (volunteer.is_verified and volunteer.is_active):
+            return Response(
+                {"detail": "Your volunteer account is awaiting Admin approval."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        emergency = get_object_or_404(EmergencyRequest, pk=pk)
+        if emergency.status not in OPEN_STATUSES:
+            return Response({"detail": "This request is no longer available."}, status=status.HTTP_400_BAD_REQUEST)
+        if VolunteerOffer.objects.filter(
+            emergency=emergency, volunteer=volunteer, status__in=[VolunteerOffer.Status.PENDING, VolunteerOffer.Status.CONFIRMED]
+        ).exists():
+            return Response({"detail": "You have already offered to help with this request."}, status=status.HTTP_400_BAD_REQUEST)
+
+        offer = VolunteerOffer.objects.create(emergency=emergency, volunteer=volunteer)
+        return Response(VolunteerOfferSerializer(offer).data, status=status.HTTP_201_CREATED)
+
+
+class MyVolunteerOffersView(APIView):
+    """GET /emergencies/my-offers/ — every offer the logged-in volunteer has made, any status,
+    newest first. The frontend splits this into 'Awaiting Approval' and 'My Assignments'."""
+    permission_classes = [IsVolunteer]
+
+    def get(self, request):
+        offers = VolunteerOffer.objects.filter(volunteer=request.user).select_related('emergency')
+        return Response({"count": offers.count(), "results": VolunteerOfferSerializer(offers, many=True).data}, status=status.HTTP_200_OK)
+
+
+def _call_access(user, emergency):
+    """
+    Shared rule for every call endpoint. Returns an error Response when this user may not call/join
+    right now, or None when everything is fine. Allowed: the reporter, any confirmed team member, an Admin.
+    """
+    team = emergency.volunteer_offers.filter(status=VolunteerOffer.Status.CONFIRMED)
+    is_admin = user.role == UserRole.ADMIN or user.is_staff or user.is_superuser
+    if not (is_admin or emergency.reporter_id == user.id or team.filter(volunteer_id=user.id).exists()):
+        # Same answer as "does not exist" so nobody learns which requests exist
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+    if not team.exists():
+        return Response({"detail": "Calls open once a volunteer is confirmed for this request."}, status=status.HTTP_400_BAD_REQUEST)
+    if emergency.status in (EmergencyStatus.RESOLVED, EmergencyStatus.CANCELLED):
+        return Response({"detail": "This request is closed, so the call is no longer available."}, status=status.HTTP_400_BAD_REQUEST)
+    return None
+
+
+class CallRoomView(APIView):
+    """
+    GET /emergencies/<pk>/call-room/
+    Gives the private voice/video room name for ONE emergency. Only three kinds of people may enter:
+      - the citizen who reported it
+      - any volunteer the Admin confirmed for it (the response team)
+      - an Admin
+    A call only opens once a volunteer is confirmed, and closes when the request is resolved or cancelled.
+    The room name is derived from the emergency id with the server's secret key, so nobody can guess it.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        user = request.user
+        emergency = get_object_or_404(EmergencyRequest, pk=pk)
+        denied = _call_access(user, emergency)
+        if denied:
+            return denied
+
+        digest = hmac.new(settings.SECRET_KEY.encode(), str(emergency.id).encode(), hashlib.sha256).hexdigest()[:24]
+        return Response({
+            "room": f"ResQLink-{digest}",
+            "display_name": user.get_full_name() or user.username,
+            "subject": f"Emergency {emergency.tracking_id}",
+        }, status=status.HTTP_200_OK)
+
+
+class CallRingCreateView(APIView):
+    """
+    POST /emergencies/<pk>/call-ring/   body: {"mode": "audio" | "video"}
+    The caller presses Voice/Video: this records a ring so the other people on the request see an
+    Incoming Call banner. Pressing again within the ring window re-uses the same ring.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        emergency = get_object_or_404(EmergencyRequest, pk=pk)
+        denied = _call_access(request.user, emergency)
+        if denied:
+            return denied
+        mode = request.data.get('mode')
+        if mode not in (CallRing.Mode.AUDIO, CallRing.Mode.VIDEO):
+            return Response({"mode": "Must be 'audio' or 'video'."}, status=status.HTTP_400_BAD_REQUEST)
+
+        fresh_after = timezone.now() - timedelta(seconds=CallRing.RING_SECONDS)
+        ring = CallRing.objects.filter(emergency=emergency, caller=request.user, ended_at__isnull=True, created_at__gte=fresh_after).first()
+        if ring:
+            ring.mode = mode            # same call, caller just switched voice <-> video
+            ring.save(update_fields=['mode'])
+        else:
+            ring = CallRing.objects.create(emergency=emergency, caller=request.user, mode=mode)
+        return Response({"id": str(ring.id), "mode": ring.mode}, status=status.HTTP_201_CREATED)
+
+
+class IncomingCallsView(APIView):
+    """
+    GET /emergencies/incoming-calls/
+    Calls ringing for ME right now: made by someone else, still fresh, not hung up, not already
+    dismissed by me, on a request where I am the reporter, a confirmed team member, or an Admin.
+    The app polls this every few seconds.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        fresh_after = timezone.now() - timedelta(seconds=CallRing.RING_SECONDS)
+        is_admin = user.role == UserRole.ADMIN or user.is_staff or user.is_superuser
+
+        rings = (CallRing.objects
+                 .filter(created_at__gte=fresh_after, ended_at__isnull=True)
+                 .exclude(caller=user)
+                 .exclude(dismissed_by=user)
+                 .exclude(emergency__status__in=[EmergencyStatus.RESOLVED, EmergencyStatus.CANCELLED])
+                 .select_related('emergency', 'caller'))
+        if not is_admin:
+            rings = rings.filter(
+                Q(emergency__reporter=user) |
+                Q(emergency__volunteer_offers__volunteer=user, emergency__volunteer_offers__status=VolunteerOffer.Status.CONFIRMED)
+            ).distinct()
+
+        return Response([{
+            "id": str(r.id),
+            "emergency_id": str(r.emergency_id),
+            "tracking_id": r.emergency.tracking_id,
+            "mode": r.mode,
+            "caller_name": r.caller.get_full_name() or r.caller.username,
+            "caller_role": r.caller.role,
+            "created_at": r.created_at,
+        } for r in rings[:5]])
+
+
+class CallRingDismissView(APIView):
+    """POST /emergencies/call-rings/<ring_id>/dismiss/ : I joined or declined, hide this banner for me."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, ring_id):
+        ring = get_object_or_404(CallRing, pk=ring_id)
+        ring.dismissed_by.add(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CallRingEndView(APIView):
+    """POST /emergencies/call-rings/<ring_id>/end/ : the caller hung up, stop ringing everyone else."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, ring_id):
+        ring = get_object_or_404(CallRing, pk=ring_id, caller=request.user)
+        if ring.ended_at is None:
+            ring.ended_at = timezone.now()
+            ring.save(update_fields=['ended_at'])
+        return Response(status=status.HTTP_204_NO_CONTENT)

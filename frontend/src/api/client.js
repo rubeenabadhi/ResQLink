@@ -91,6 +91,7 @@ export const api = {
     return URL.createObjectURL(await res.blob());
   },
   changePassword: (payload) => request('/accounts/change-password/', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteAccount: (payload) => request('/accounts/delete-account/', { method: 'POST', body: JSON.stringify(payload) }),
 
   // Admin panel (all of these need an ADMIN login; the server checks the role on every call)
   adminLogin: (username, password) => request('/accounts/admin/login/', { method: 'POST', body: JSON.stringify({ username, password }) }),
@@ -104,6 +105,7 @@ export const api = {
   adminBlockUser: (id, reason) => request(`/accounts/admin/users/${id}/block/`, { method: 'POST', body: JSON.stringify({ reason }) }),
   adminUnblockUser: (id) => request(`/accounts/admin/users/${id}/unblock/`, { method: 'POST' }),
   adminVerifyVolunteer: (id) => request(`/accounts/admin/volunteers/${id}/verify/`, { method: 'POST' }),
+  adminRejectVolunteer: (id, reason) => request(`/accounts/admin/volunteers/${id}/reject/`, { method: 'POST', body: JSON.stringify({ reason }) }),
 
   // Emergencies
   reportEmergency: (payload) => request('/emergencies/report/', { method: 'POST', body: JSON.stringify(payload) }),
@@ -111,10 +113,77 @@ export const api = {
   // token is optional: a logged-in citizen can track their own report with the Tracking ID only
   // (a guest token means a guest lookup, so the login header is skipped; without a token the login identifies the owner)
   trackGuestEmergency: (tracking_id, token) => request(`/emergencies/track/?tracking_id=${encodeURIComponent(tracking_id)}${token ? `&token=${encodeURIComponent(token)}` : ''}`, { skipAuth: Boolean(token) }),
+  // A guest (no account) cancels their own open request; the guest token proves it is theirs
+  guestCancelEmergency: (payload) => request('/emergencies/track/cancel/', { method: 'POST', skipAuth: true, body: JSON.stringify(payload) }),
   getCitizenHistory: () => request('/emergencies/history/'),
   getCitizenEmergencies: () => request('/emergencies/history/'),
   getCitizenEmergencyDetail: (id) => request(`/emergencies/detail/${id}/`),
   getMetadata: () => request('/emergencies/meta/'),
+
+  // Volunteer availability workflow
+  getAvailableEmergencies: () => request('/emergencies/available/'),
+  getAvailableEmergencyDetail: (id) => request(`/emergencies/available/${id}/`),
+  offerToHelpEmergency: (id) => request(`/emergencies/available/${id}/offer/`, { method: 'POST' }),
+  getMyOffers: () => request('/emergencies/my-offers/'),
+  // Private voice/video room for one emergency (only the reporter, the confirmed volunteer and admins may ask)
+  getCallRoom: (id) => request(`/emergencies/${id}/call-room/`),
+  // Incoming-call alerts: ring the others, poll for rings meant for me, hide a ring (join/decline), stop ringing (caller hung up)
+  ringCall: (id, mode) => request(`/emergencies/${id}/call-ring/`, { method: 'POST', body: JSON.stringify({ mode }) }),
+  getIncomingCalls: () => request('/emergencies/incoming-calls/'),
+  dismissCallRing: (ringId) => request(`/emergencies/call-rings/${ringId}/dismiss/`, { method: 'POST' }),
+  endCallRing: (ringId) => request(`/emergencies/call-rings/${ringId}/end/`, { method: 'POST' }),
+
+  // In-app chat for one request (after = ISO time, returns only newer messages)
+  // Chat: two threads per request. channel = 'REPORTER' (reporter and volunteers) | 'TEAM' (volunteers and coordinator)
+  // getMessages without a channel lets the server pick the right starting thread for this person
+  getMessages: (id, { channel, after } = {}) => {
+    const qs = new URLSearchParams();
+    if (channel) qs.set('channel', channel);
+    if (after) qs.set('after', after);
+    const q = qs.toString();
+    return request(`/emergencies/${id}/messages/${q ? `?${q}` : ''}`);
+  },
+  sendMessage: (id, body, channel) => request(`/emergencies/${id}/messages/`, { method: 'POST', body: JSON.stringify({ body, channel }) }),
+  // Marks one thread as read for me (clears its unread badge on every device)
+  markChatRead: (id, channel) => request(`/emergencies/${id}/messages/read/`, { method: 'POST', body: JSON.stringify({ channel }) }),
+  // Volunteer progress: action = 'on_the_way' | 'arrived' | 'completed'
+  volunteerProgress: (id, action, notes = '') => request(`/emergencies/${id}/progress/`, { method: 'POST', body: JSON.stringify({ action, notes }) }),
+  // Admin: status = 'VERIFIED' | 'RESOLVED' | 'CANCELLED'
+  adminSetStatus: (id, status, notes = '') => request(`/emergencies/admin/emergencies/${id}/status/`, { method: 'POST', body: JSON.stringify({ status, notes }) }),
+  // Citizen: edit, cancel, soft delete, feedback
+  citizenEditEmergency: (id, payload) => request(`/emergencies/detail/${id}/edit/`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  citizenCancelEmergency: (id, reason = '') => request(`/emergencies/detail/${id}/cancel/`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  citizenDeleteEmergency: (id) => request(`/emergencies/detail/${id}/remove/`, { method: 'DELETE' }),
+  // payload: { rating 1-5, response_helpful true/false/null, responders_courteous 'YES'|'NO'|'NOT_SURE'|'', comment }
+  sendFeedback: (id, payload) => request(`/emergencies/${id}/feedback/`, { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Admin side of the same workflow
+  // params may include { status, needs_attention } as query filters
+  adminEmergencies: (params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    return request(`/emergencies/admin/emergencies/${qs ? `?${qs}` : ''}`);
+  },
+  adminEmergencyDetail: (id) => request(`/emergencies/admin/emergencies/${id}/`),
+  adminEmergencyOffers: (id) => request(`/emergencies/admin/${id}/offers/`),
+  // Response team: Admin adds more volunteers to one request
+  adminAvailableVolunteers: (id, params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    return request(`/emergencies/admin/${id}/available-volunteers/${qs ? `?${qs}` : ''}`);
+  },
+  adminAddTeamMember: (id, payload) => request(`/emergencies/admin/${id}/team/`, { method: 'POST', body: JSON.stringify(payload) }),
+  adminRemoveTeamMember: (offerId) => request(`/emergencies/admin/offers/${offerId}/remove/`, { method: 'POST' }),
+  adminAssignments: (params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    return request(`/emergencies/admin/assignments/${qs ? `?${qs}` : ''}`);
+  },
+  // Admin "Complaints & Feedback": params may include { rating: '1'..'5' | 'LOW', q }
+  adminFeedback: (params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    return request(`/emergencies/admin/feedback/${qs ? `?${qs}` : ''}`);
+  },
+  adminLiveMonitoring: () => request('/emergencies/admin/monitoring/'),
+  adminConfirmOffer: (offerId) => request(`/emergencies/admin/offers/${offerId}/confirm/`, { method: 'POST' }),
+  adminDeclineOffer: (offerId) => request(`/emergencies/admin/offers/${offerId}/decline/`, { method: 'POST' }),
   aiAssist: (payload) => request('/emergencies/ai-assist/', { method: 'POST', body: JSON.stringify(payload), skipAuth: true }),
   uploadEmergencyPhotos: (trackingId, guestToken, files) => {
     const form = new FormData();

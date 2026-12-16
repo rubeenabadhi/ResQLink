@@ -127,6 +127,13 @@ class EmergencyRequest(models.Model):
     requires_fire_service = models.BooleanField(default=False)
     requires_police = models.BooleanField(default=False)
 
+    # Soft delete: the citizen "deletes" a CLOSED request from their own history, but the row stays
+    # for the Admin (audit trail). Nothing is ever removed from the database.
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    # Set when a volunteer marks the work as completed; the Admin then signs it off (RESOLVED)
+    completion_requested_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -157,6 +164,10 @@ class EmergencyRequest(models.Model):
             # Dashboard breakdowns by category / severity within a status
             models.Index(fields=['emergency_type', 'status'], name='emg_type_status_idx'),
             models.Index(fields=['severity', 'status'], name='emg_severity_status_idx'),
+            # "My Requests" hides soft-deleted rows, newest first
+            models.Index(fields=['reporter', 'is_deleted', '-created_at'], name='emg_reporter_visible_idx'),
+            # Admin assignment list: live work, and requests waiting for sign-off
+            models.Index(fields=['status', 'completion_requested_at'], name='emg_status_signoff_idx'),
         ]
         constraints = [
             models.CheckConstraint(
@@ -176,6 +187,22 @@ class EmergencyRequest(models.Model):
             models.CheckConstraint(condition=models.Q(affected_people_count__gte=1), name='emg_people_min_one'),
             models.CheckConstraint(condition=models.Q(severity__in=SeverityLevel.values), name='emg_severity_valid'),
             models.CheckConstraint(condition=models.Q(status__in=EmergencyStatus.values), name='emg_status_valid'),
+            # Soft delete is all-or-nothing, and only a CLOSED request may be hidden
+            models.CheckConstraint(
+                condition=models.Q(is_deleted=False, deleted_at__isnull=True)
+                | models.Q(is_deleted=True, deleted_at__isnull=False),
+                name='emg_deleted_flag_matches_time',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_deleted=False) | models.Q(status__in=['RESOLVED', 'CANCELLED']),
+                name='emg_deleted_only_when_closed',
+            ),
+            # "Volunteer finished" can only be requested once somebody was assigned
+            models.CheckConstraint(
+                condition=models.Q(completion_requested_at__isnull=True)
+                | models.Q(status__in=['ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED']),
+                name='emg_signoff_needs_assignment',
+            ),
         ]
 
     def __str__(self):
@@ -277,3 +304,171 @@ class EmergencyMedia(models.Model):
 
     def __str__(self):
         return f"{self.emergency.tracking_id} photo {self.id}"
+
+
+class OfferStatus(models.TextChoices):
+    PENDING = 'PENDING', 'Pending'          # volunteer submitted availability, waiting on Admin
+    CONFIRMED = 'CONFIRMED', 'Confirmed'    # Admin picked this volunteer: they are now assigned
+    DECLINED = 'DECLINED', 'Declined'       # Admin picked someone else, or declined this one directly
+
+
+class VolunteerOffer(models.Model):
+    """
+    A volunteer's self-submitted offer to help with one emergency request (Week-2 plan: volunteer
+    availability + Admin emergency verification). The volunteer applies; an Admin makes the final
+    call by confirming exactly one offer per emergency. Confirming auto-declines every other
+    pending offer for the same emergency and moves the emergency to ASSIGNED.
+    """
+    Status = OfferStatus
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    emergency = models.ForeignKey(EmergencyRequest, on_delete=models.CASCADE, related_name='volunteer_offers')
+    volunteer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='emergency_offers')
+    status = models.CharField(max_length=20, choices=OfferStatus.choices, default=OfferStatus.PENDING, db_index=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='decided_volunteer_offers'
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    # Response team: the first confirmed volunteer is the lead; an Admin can add more volunteers
+    # when one person cannot handle the situation alone.
+    team_role = models.CharField(max_length=80, blank=True, default='')
+    is_lead = models.BooleanField(default=False)
+    added_by_admin = models.BooleanField(default=False)   # True = Admin added them directly (no offer from the volunteer)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            # "Pending offers waiting on me" (Admin, one emergency) / "my offers" (volunteer) lookups
+            models.Index(fields=['emergency', 'status'], name='offer_emg_status_idx'),
+            models.Index(fields=['volunteer', 'status'], name='offer_vol_status_idx'),
+        ]
+        constraints = [
+            # A volunteer can have only ONE live offer (pending or confirmed) per emergency — stops
+            # accidental double-submission, while still allowing a fresh offer after an earlier one
+            # was declined (declined rows are excluded from this condition).
+            models.UniqueConstraint(
+                fields=['emergency', 'volunteer'],
+                condition=models.Q(status__in=['PENDING', 'CONFIRMED']),
+                name='offer_one_active_per_volunteer_per_emergency',
+            ),
+            # Only one CONFIRMED team lead per request
+            models.UniqueConstraint(
+                fields=['emergency'],
+                condition=models.Q(is_lead=True, status='CONFIRMED'),
+                name='offer_one_lead_per_emergency',
+            ),
+            models.CheckConstraint(condition=models.Q(status__in=OfferStatus.values), name='offer_status_valid'),
+        ]
+
+    def __str__(self):
+        return f"{self.volunteer} -> {self.emergency.tracking_id} ({self.status})"
+
+class CallRing(models.Model):
+    """
+    A short-lived "someone is calling you" signal for one emergency. The caller (volunteer, citizen or
+    Admin) creates it when they start a voice/video call; everyone else allowed in that call sees an
+    Incoming Call banner until they join, decline, or it expires (60 seconds) or the caller hangs up.
+    """
+    class Mode(models.TextChoices):
+        AUDIO = 'audio', 'Voice call'
+        VIDEO = 'video', 'Video call'
+
+    RING_SECONDS = 60   # how long a ring stays visible to the other people
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    emergency = models.ForeignKey(EmergencyRequest, on_delete=models.CASCADE, related_name='call_rings')
+    caller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='started_call_rings')
+    mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.VIDEO)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    ended_at = models.DateTimeField(null=True, blank=True)   # set when the caller hangs up
+    # People who already joined or declined this ring, so their banner goes away
+    dismissed_by = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name='dismissed_call_rings')
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['emergency', 'ended_at', '-created_at'], name='ring_emg_live_idx')]
+        constraints = [models.CheckConstraint(condition=models.Q(mode__in=['audio', 'video']), name='ring_mode_valid')]
+
+    def __str__(self):
+        return f"{self.caller} -> {self.emergency.tracking_id} ({self.mode})"
+
+
+class EmergencyMessage(models.Model):
+    """One chat message on an emergency request. There are two separate threads (channels):
+      REPORTER - the reporter talks with the confirmed volunteers. The Admin can read it but not write in it,
+                 so the reporter only ever hears from the volunteers.
+      TEAM     - the confirmed volunteers talk with the Admin (coordination). The reporter never sees it."""
+    MAX_LENGTH = 1000
+
+    class Channel(models.TextChoices):
+        REPORTER = 'REPORTER', 'Reporter and volunteers'
+        TEAM = 'TEAM', 'Volunteers and coordinator'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    emergency = models.ForeignKey(EmergencyRequest, on_delete=models.CASCADE, related_name='messages')
+    channel = models.CharField(max_length=10, choices=Channel.choices, default=Channel.REPORTER)
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='emergency_messages')
+    body = models.TextField(max_length=MAX_LENGTH)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+        indexes = [models.Index(fields=['emergency', 'channel', 'created_at'], name='msg_emg_chan_created_idx')]
+        constraints = [
+            models.CheckConstraint(condition=~models.Q(body=''), name='msg_body_not_empty'),
+            models.CheckConstraint(condition=models.Q(channel__in=['REPORTER', 'TEAM']), name='msg_channel_valid'),
+        ]
+
+    def __str__(self):
+        return f"{self.sender} on {self.emergency.tracking_id} [{self.channel}]: {self.body[:30]}"
+
+
+class EmergencyChatRead(models.Model):
+    """Where each person has read up to in one chat thread. Messages newer than `last_read_at`
+    that someone else wrote are that person's unread count (so it survives reloads and other devices)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    emergency = models.ForeignKey(EmergencyRequest, on_delete=models.CASCADE, related_name='chat_reads')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='chat_reads')
+    channel = models.CharField(max_length=10, choices=EmergencyMessage.Channel.choices)
+    last_read_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['emergency', 'user', 'channel'], name='chat_read_one_per_thread'),
+            models.CheckConstraint(condition=models.Q(channel__in=['REPORTER', 'TEAM']), name='chat_read_channel_valid'),
+        ]
+
+    def __str__(self):
+        return f"{self.user} read {self.emergency.tracking_id} [{self.channel}]"
+
+
+class EmergencyFeedback(models.Model):
+    """The reporter's rating of the response after the request is RESOLVED. One per request."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    emergency = models.OneToOneField(EmergencyRequest, on_delete=models.CASCADE, related_name='feedback')
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='emergency_feedback')
+    rating = models.PositiveSmallIntegerField()
+    # "Was the response fast and helpful?"  (null = not answered)
+    response_helpful = models.BooleanField(null=True, blank=True)
+    # "Were the responders courteous?"
+    class Courtesy(models.TextChoices):
+        YES = 'YES', 'Yes'
+        NO = 'NO', 'No'
+        NOT_SURE = 'NOT_SURE', 'Not sure'
+    responders_courteous = models.CharField(max_length=10, choices=Courtesy.choices, blank=True, default='')
+    comment = models.TextField(blank=True, default='', max_length=1000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(rating__gte=1, rating__lte=5), name='feedback_rating_1_to_5'),
+            models.CheckConstraint(
+                condition=models.Q(responders_courteous__in=['', 'YES', 'NO', 'NOT_SURE']),
+                name='feedback_courteous_valid',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.emergency.tracking_id}: {self.rating}/5"

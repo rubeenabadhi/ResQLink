@@ -3,9 +3,15 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import {
   PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip, fmtDateTime, RequestStyles, Panel, Field,
-  buildSteps, VerticalTimeline, LocationPanel, TeamPanel, DisabledAction,
+  buildSteps, VerticalTimeline, LocationPanel, TeamPanel,
 } from '../../components/RequestParts';
-import { ArrowLeft, Loader2, Radar, Printer, MessageSquare, Mic, Pencil, XCircle } from 'lucide-react';
+import CallButtons from '../../components/CallButtons';
+import ChatPopup from '../../components/ChatPopup';
+import ConfirmDialog from '../../components/ConfirmDialog';
+import CancelRequestDialog from '../../components/CancelRequestDialog';
+import EditRequestModal from '../../components/EditRequestModal';
+import { Toast } from '../../components/admin/AdminParts.jsx';
+import { ArrowLeft, Loader2, Radar, Printer, Pencil, XCircle, Trash2, Star } from 'lucide-react';
 
 // Full details of ONE request of the logged-in citizen. Opened from "View Details" in My Requests.
 // Sections that have no data yet (volunteer, chat, calls, photos) are switched off and switch on later.
@@ -13,12 +19,33 @@ export default function RequestDetailsPage({ id }) {
   const { navigateTo } = useAuth();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [modal, setModal] = useState(null);     // null | 'edit' | 'cancel' | 'delete' | 'feedback'
+  const [toast, setToast] = useState(null);     // { title, message, tone } success / error pop-up
+  const [chatKey, setChatKey] = useState(0);
 
   // Load the request from the backend
   useEffect(() => {
     if (!id) { setError('No request selected.'); return; }
     api.getCitizenEmergencyDetail(id).then(setData).catch(() => setError('Could not load this request.'));
   }, [id]);
+
+  // Keep the status fresh while the request is open (volunteer updates, coordinator decisions)
+  useEffect(() => {
+    if (!id || !data || ['RESOLVED', 'CANCELLED'].includes(data.status)) return undefined;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') api.getCitizenEmergencyDetail(id).then(setData).catch(() => {}); }, 6000);
+    return () => clearInterval(timer);
+  }, [id, data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Actions (each is confirmed in a pop-up first; the result is shown as a success / error message)
+  const doCancel = async (reason) => {
+    setData(await api.citizenCancelEmergency(id, reason));
+    setModal(null);
+    setToast({ title: 'Request cancelled', message: 'Your request has been cancelled. The team has been informed.', tone: 'success' });
+  };
+  const doDelete = async () => {
+    await api.citizenDeleteEmergency(id);
+    navigateTo('my-requests', { notice: 'Request deleted from your history.' });
+  };
 
   // The 5 progress steps, built from the status history
   const steps = useMemo(() => (data ? buildSteps(data.status, data.status_history, data.created_at) : []), [data]);
@@ -33,10 +60,13 @@ export default function RequestDetailsPage({ id }) {
   if (!data) return <div style={{ padding: 80, textAlign: 'center', color: 'var(--text-3)' }}><Loader2 className="spin" size={26} /></div>;
 
   // Ambulance / fire / police that the citizen asked for
+  const isOpen = !['RESOLVED', 'CANCELLED'].includes(data.status);
+  // Once the volunteers are on the way or on site the reporter can no longer edit or cancel (talk to the team instead)
+  const locked = data.status === 'IN_PROGRESS';
   const needs = [data.requires_ambulance && 'Ambulance', data.requires_fire_service && 'Fire service', data.requires_police && 'Police'].filter(Boolean);
 
   return (
-    <div style={{ background: 'var(--bg)', minHeight: '70vh', padding: '28px 20px 60px' }}>
+    <div className="rq-green" style={{ background: 'var(--bg)', minHeight: '70vh', padding: '28px 20px 60px' }}>
       <RequestStyles />
       <div style={{ maxWidth: PAGE_MAX, margin: '0 auto' }}>
         {back}
@@ -97,15 +127,62 @@ export default function RequestDetailsPage({ id }) {
 
             <Panel title="Actions" className="no-print">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <DisabledAction icon={<MessageSquare size={15} />} reason="Available after a volunteer is assigned">Chat with coordinator</DisabledAction>
-                <DisabledAction icon={<Mic size={15} />} reason="Available after a volunteer is assigned">Voice call</DisabledAction>
-                <DisabledAction icon={<Pencil size={15} />} reason="Coming soon">Update details</DisabledAction>
-                <DisabledAction icon={<XCircle size={15} />} reason="Coming soon">Cancel request</DisabledAction>
+                {/* Voice / video call with the assigned volunteer: enabled once a volunteer is confirmed */}
+                <CallButtons emergencyId={data.id} enabled={['ASSIGNED', 'IN_PROGRESS'].includes(data.status)}
+                  onChat={() => setChatKey((k) => k + 1)}
+                  back="request-details" backParams={{ id: data.id }} />
+                {isOpen && (
+                  <>
+                    <button type="button" className="btn-outline" disabled={locked} title={locked ? 'The response is in progress, so details can no longer be changed' : undefined} onClick={() => setModal('edit')} style={{ opacity: locked ? 0.55 : 1, cursor: locked ? 'not-allowed' : 'pointer', padding: '10px 12px', borderRadius: 8, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <Pencil size={15} /> Update details
+                    </button>
+                    <button type="button" className="btn-danger" disabled={locked} title={locked ? 'The response is in progress, so the request can no longer be cancelled' : undefined} onClick={() => setModal('cancel')} style={{ padding: '10px 12px', borderRadius: 8, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <XCircle size={15} /> Cancel request
+                    </button>
+                    {locked && (
+                      <div role="note" style={{ fontSize: 12, color: 'var(--text-2)', background: 'var(--amber-soft)', border: '1px solid var(--border-amber)', borderRadius: 8, padding: '8px 10px', lineHeight: 1.45 }}>
+                        The response team is already working on this request, so it can no longer be edited or cancelled. Please use the chat or a call to tell them anything.
+                      </div>
+                    )}
+                  </>
+                )}
+                {data.status === 'RESOLVED' && (data.feedback ? (
+                  <div style={{ fontSize: 13, color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Star size={15} fill="#f59e0b" color="#f59e0b" /> You rated this response {data.feedback.rating}/5. Thank you!
+                  </div>
+                ) : (
+                  <button type="button" className="btn-primary" onClick={() => navigateTo('request-feedback', { id: data.id })} style={{ padding: '10px 12px', borderRadius: 8, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                    <Star size={15} /> Rate the response
+                  </button>
+                ))}
+                {!isOpen && (
+                  <button type="button" className="btn-outline" onClick={() => setModal('delete')} style={{ padding: '10px 12px', borderRadius: 8, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--red-text)' }}>
+                    <Trash2 size={15} /> Delete from my history
+                  </button>
+                )}
               </div>
             </Panel>
           </div>
         </div>
       </div>
+
+      {/* Chat bubble (bottom-right) shared with the assigned team and the coordinator */}
+      <ChatPopup emergencyId={data.id} title="Chat with the response team" openKey={chatKey} />
+
+      {/* Pop-ups: confirmations, forms and the success / error message */}
+      {modal === 'edit' && (
+        <EditRequestModal request={data} onClose={() => setModal(null)}
+          onDone={(updated) => { setData(updated); setModal(null); setToast({ title: 'Request updated', message: 'The team can see your changes on the timeline.', tone: 'success' }); }} />
+      )}
+      {modal === 'cancel' && (
+        <CancelRequestDialog ticket={data.tracking_id} onConfirm={doCancel} onClose={() => setModal(null)} />
+      )}
+      {modal === 'delete' && (
+        <ConfirmDialog tone="danger" title="Delete this request from your history?" confirmLabel="Yes, delete" cancelLabel="No"
+          message="It will disappear from your list. The coordinators keep a record of it for safety."
+          onConfirm={doDelete} onClose={() => setModal(null)} />
+      )}
+      {toast && <Toast {...toast} onClose={() => setToast(null)} />}
     </div>
   );
 }

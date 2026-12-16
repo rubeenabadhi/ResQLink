@@ -112,6 +112,8 @@ class CustomUser(AbstractUser):
     blocked_by = models.ForeignKey(
         'self', on_delete=models.SET_NULL, null=True, blank=True, related_name='blocked_users'
     )
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(blank=True, null=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -134,6 +136,17 @@ class CustomUser(AbstractUser):
             ),
             # The database itself rejects a role that is not citizen / volunteer / admin
             models.CheckConstraint(condition=models.Q(role__in=UserRole.values), name='user_role_valid'),
+            # Soft delete is all-or-nothing: the flag and the timestamp always agree...
+            models.CheckConstraint(
+                condition=models.Q(is_deleted=False, deleted_at__isnull=True)
+                | models.Q(is_deleted=True, deleted_at__isnull=False),
+                name='user_deleted_flag_matches_time',
+            ),
+            # ...and a deleted account can never be active (cannot log in)
+            models.CheckConstraint(
+                condition=models.Q(is_deleted=False) | models.Q(is_active=False),
+                name='user_deleted_is_inactive',
+            ),
         ]
 
     ROLE_CITIZEN = UserRole.CITIZEN

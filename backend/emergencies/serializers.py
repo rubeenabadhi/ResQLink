@@ -1,7 +1,7 @@
 import re
 from rest_framework import serializers
 from .models import (
-    EmergencyRequest, EmergencyStatusUpdate, IncidentCategory,
+    EmergencyFeedback, EmergencyRequest, EmergencyStatusUpdate, IncidentCategory, VolunteerOffer,
     generate_guest_token, generate_tracking_id,
 )
 
@@ -14,6 +14,25 @@ class CategoryLabelMixin(serializers.Serializer):
         if not hasattr(self, '_category_names'):
             self._category_names = dict(IncidentCategory.objects.values_list('code', 'name'))
         return self._category_names.get(obj.emergency_type, obj.emergency_type)
+
+
+class AssignedVolunteerMixin(serializers.Serializer):
+    """Adds the volunteer currently assigned to this request (the CONFIRMED offer, if any) —
+    the citizen/guest-facing detail and tracking serializers both need this, so the response
+    matches what TeamPanel/CommunicationPanel on the frontend already expect: `name`/`phone`."""
+    assigned_volunteer = serializers.SerializerMethodField()
+
+    def get_assigned_volunteer(self, obj):
+        offer = obj.volunteer_offers.filter(status=VolunteerOffer.Status.CONFIRMED).select_related('volunteer').first()
+        if not offer:
+            return None
+        volunteer = offer.volunteer
+        return {
+            'name': volunteer.get_full_name() or volunteer.username,
+            'phone': volunteer.phone_number,
+            'skills': volunteer.skills,
+            'vehicle_type': volunteer.vehicle_type,
+        }
 
 
 class ReportValidationMixin:
@@ -80,14 +99,27 @@ class EmergencyListSerializer(CategoryLabelMixin, serializers.ModelSerializer):
             'id', 'tracking_id', 'title', 'emergency_type', 'emergency_type_display',
             'severity', 'severity_display', 'status', 'status_display',
             'address', 'landmark', 'latitude', 'longitude',   # lat/lng are used by the dashboard map
-            'affected_people_count', 'created_at', 'updated_at'
+            'affected_people_count', 'created_at', 'updated_at',
+            # shown on the volunteer's Available Requests cards
+            'description', 'requires_ambulance', 'requires_fire_service', 'requires_police',
+            # lifecycle flags (Admin list shows "awaiting sign-off" and deleted-by-citizen)
+            'completion_requested_at', 'is_deleted',
         ]
 
 
-class EmergencyDetailSerializer(CategoryLabelMixin, serializers.ModelSerializer):
+class EmergencyDetailSerializer(AssignedVolunteerMixin, CategoryLabelMixin, serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     severity_display = serializers.CharField(source='get_severity_display', read_only=True)
     status_history = EmergencyStatusUpdateSerializer(many=True, read_only=True)
+    feedback = serializers.SerializerMethodField()
+
+    def get_feedback(self, obj):
+        """The reporter's rating once given, otherwise None."""
+        fb = EmergencyFeedback.objects.filter(emergency=obj).first()
+        if not fb:
+            return None
+        return {'rating': fb.rating, 'response_helpful': fb.response_helpful,
+                'responders_courteous': fb.responders_courteous, 'comment': fb.comment, 'created_at': fb.created_at}
 
     class Meta:
         model = EmergencyRequest
@@ -97,7 +129,8 @@ class EmergencyDetailSerializer(CategoryLabelMixin, serializers.ModelSerializer)
             'severity', 'severity_display', 'status', 'status_display',
             'latitude', 'longitude', 'address', 'landmark', 'affected_people_count',
             'requires_ambulance', 'requires_fire_service', 'requires_police',
-            'created_at', 'updated_at', 'status_history'
+            'created_at', 'updated_at', 'status_history', 'assigned_volunteer',
+            'completion_requested_at', 'is_deleted', 'feedback',
         ]
 
 
@@ -183,7 +216,7 @@ class GuestEmergencyCreateSerializer(ReportValidationMixin, serializers.ModelSer
         return emergency
 
 
-class GuestTrackingSerializer(CategoryLabelMixin, serializers.ModelSerializer):
+class GuestTrackingSerializer(AssignedVolunteerMixin, CategoryLabelMixin, serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     severity_display = serializers.CharField(source='get_severity_display', read_only=True)
     status_history = EmergencyStatusUpdateSerializer(many=True, read_only=True)
@@ -191,13 +224,52 @@ class GuestTrackingSerializer(CategoryLabelMixin, serializers.ModelSerializer):
     class Meta:
         model = EmergencyRequest
         fields = [
-            'tracking_id', 'title', 'emergency_type', 'emergency_type_display',
+            'id', 'tracking_id', 'title', 'description', 'emergency_type', 'emergency_type_display',
             'severity', 'severity_display', 'status', 'status_display',
-            'address', 'landmark', 'latitude', 'longitude', 'affected_people_count',   # pin + count for the tracking page
-            'created_at', 'updated_at', 'status_history'
+            'address', 'landmark', 'latitude', 'longitude', 'affected_people_count',
+            'requires_ambulance', 'requires_fire_service', 'requires_police',
+            'created_at', 'updated_at', 'status_history', 'assigned_volunteer'
         ]
 
 
 class GuestTrackQuerySerializer(serializers.Serializer):
     tracking_id = serializers.CharField(required=True)
     token = serializers.CharField(required=False, allow_blank=True, default="")  # optional for logged-in owners
+
+
+class VolunteerOfferSerializer(serializers.ModelSerializer):
+    """A volunteer's own offer, with the emergency's details nested so the volunteer's
+    'My Assignments' / 'Awaiting Approval' views need only this one call."""
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    emergency = EmergencyDetailSerializer(read_only=True)
+
+    class Meta:
+        model = VolunteerOffer
+        fields = ['id', 'status', 'status_display', 'created_at', 'decided_at', 'emergency']
+
+
+class AdminOfferSerializer(serializers.ModelSerializer):
+    """One offer on an emergency, as the Admin sees it: who offered and their volunteer profile."""
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    volunteer_id = serializers.UUIDField(source='volunteer.id', read_only=True)
+    volunteer_name = serializers.SerializerMethodField()
+    volunteer_phone = serializers.CharField(source='volunteer.phone_number', read_only=True)
+    volunteer_skills = serializers.CharField(source='volunteer.skills', read_only=True)
+    volunteer_vehicle_type = serializers.CharField(source='volunteer.vehicle_type', read_only=True)
+    decided_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = VolunteerOffer
+        fields = [
+            'id', 'status', 'status_display', 'created_at', 'decided_at', 'decided_by_name',
+            'volunteer_id', 'volunteer_name', 'volunteer_phone', 'volunteer_skills', 'volunteer_vehicle_type',
+            'team_role', 'is_lead', 'added_by_admin',
+        ]
+
+    def get_decided_by_name(self, obj):
+        if obj.decided_by:
+            return obj.decided_by.get_full_name() or obj.decided_by.username
+        return None
+
+    def get_volunteer_name(self, obj):
+        return obj.volunteer.get_full_name() or obj.volunteer.username

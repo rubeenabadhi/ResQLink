@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, ShieldCheck, UserCheck, Mail, Phone, MapPin, CalendarDays, Clock, BadgeCheck, AlertOctagon, PhoneCall } from 'lucide-react';
+import { ArrowLeft, Ban, ShieldCheck, UserCheck, UserX, Mail, Phone, MapPin, CalendarDays, Clock, BadgeCheck, AlertOctagon, PhoneCall } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
 import BlockUserModal from '../../components/admin/BlockUserModal.jsx';
+import RejectVolunteerModal from '../../components/admin/RejectVolunteerModal.jsx';
 import {
   AccountChip, AdminCard, EmptyState, ErrorBlock, Initials, LoadingBlock, RoleChip, StatusChip, Toast, fmtDate, timeAgo,
 } from '../../components/admin/AdminParts.jsx';
@@ -26,9 +27,12 @@ function Row({ icon: Icon, label, value }) {
 export default function AdminUserDetailsPage() {
   const { navigateTo, pageParams, user: me } = useAuth();
   const id = pageParams?.id;
+  // Where the admin came from: Volunteer Management or User Management (default)
+  const backPage = pageParams?.back === 'admin-volunteers' ? 'admin-volunteers' : 'admin-users';
+  const backLabel = backPage === 'admin-volunteers' ? 'Back to Volunteer Management' : 'Back to User Management';
   const [u, setU] = useState(null);
   const [error, setError] = useState('');
-  const [modal, setModal] = useState(null);       // null | 'block' | 'unblock'
+  const [modal, setModal] = useState(null);       // null | 'block' | 'unblock' | 'reject'
   const [approving, setApproving] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -40,21 +44,33 @@ export default function AdminUserDetailsPage() {
 
   const approve = async () => {
     setApproving(true);
-    try { await api.adminVerifyVolunteer(u.id); setToast({ title: 'Volunteer Approved', message: 'The volunteer can now be assigned to emergencies.' }); load(); }
-    catch (e) { setToast({ title: 'Could not approve', message: e.message || 'Please try again.' }); }
-    finally { setApproving(false); }
+    try {
+      await api.adminVerifyVolunteer(u.id);
+      setToast({ title: 'Volunteer Approved', tone: 'success', message: 'The volunteer can now be assigned to emergencies.' });
+      load();
+    } catch (e) {
+      setToast({ title: 'Could not approve', tone: 'error', message: e.message || 'Please try again.' });
+    } finally {
+      setApproving(false);
+    }
   };
 
   const isAdminAccount = u?.role === 'ADMIN';
   const isSelf = u && me && String(me.id) === String(u.id);
   const canModerate = u && !isAdminAccount && !isSelf;      // the server enforces the same rule
   const pending = u && u.role === 'VOLUNTEER' && !u.is_verified && u.is_active;
+  const rejected = u && u.role === 'VOLUNTEER' && !u.is_verified && !u.is_active;
   const address = u ? [u.address, u.city, u.district, u.state, u.pincode].filter(Boolean).join(', ') : '';
   const skills = u?.skills ? String(u.skills).split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [];
 
   const actions = u && canModerate && (
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-      {pending && <button type="button" className="btn-success" onClick={approve} disabled={approving} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><UserCheck size={16} /> {approving ? 'Approving…' : 'Approve Volunteer'}</button>}
+      {pending && (
+        <>
+          <button type="button" className="btn-success" onClick={approve} disabled={approving} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><UserCheck size={16} /> {approving ? 'Approving…' : 'Approve Volunteer'}</button>
+          <button type="button" className="btn-outline" onClick={() => setModal('reject')} disabled={approving} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--red-text)', borderColor: 'var(--border-red)' }}><UserX size={16} /> Reject Application</button>
+        </>
+      )}
       {u.is_active
         ? <button type="button" className="btn-danger" onClick={() => setModal('block')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Ban size={16} /> Block User</button>
         : <button type="button" className="btn-teal" onClick={() => setModal('unblock')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><ShieldCheck size={16} /> Unblock User</button>}
@@ -62,11 +78,11 @@ export default function AdminUserDetailsPage() {
   );
 
   return (
-    <AdminLayout active="admin-users" title="User Details" actions={actions}>
+    <AdminLayout active={backPage} title="User Details" actions={actions}>
       {toast && <Toast {...toast} onClose={() => setToast(null)} />}
-      <button type="button" onClick={() => navigateTo('admin-users')}
+      <button type="button" onClick={() => navigateTo(backPage)}
         style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', color: 'var(--text-2)', fontSize: 13, fontWeight: 700, cursor: 'pointer', margin: '-8px 0 14px' }}>
-        <ArrowLeft size={15} /> Back to User Management
+        <ArrowLeft size={15} /> {backLabel}
       </button>
 
       {error && <ErrorBlock message={error} onRetry={load} />}
@@ -107,7 +123,7 @@ export default function AdminUserDetailsPage() {
               <div role="alert" style={{ background: 'var(--red-soft)', border: '1px solid var(--border-red)', borderRadius: 12, padding: '14px 16px', display: 'flex', gap: 12 }}>
                 <AlertOctagon size={20} style={{ color: 'var(--red-text)', flexShrink: 0, marginTop: 2 }} />
                 <div style={{ fontSize: 14, color: 'var(--text)' }}>
-                  <div style={{ fontWeight: 800, color: 'var(--red-text)', marginBottom: 2 }}>This account is blocked</div>
+                  <div style={{ fontWeight: 800, color: 'var(--red-text)', marginBottom: 2 }}>{rejected ? 'Volunteer Accreditation Rejected' : 'This account is blocked'}</div>
                   <div>{u.block_reason || 'No reason was recorded.'}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>
                     {u.blocked_by_username ? `By ${u.blocked_by_username}` : 'By an administrator'}{u.blocked_at ? ` · ${fmtDateTime(u.blocked_at)}` : ''}
@@ -118,7 +134,7 @@ export default function AdminUserDetailsPage() {
 
             {u.role === 'VOLUNTEER' && (
               <AdminCard title="Volunteer Credentials" hint="What the volunteer told us at sign-up">
-                <Row label="Approval" value={u.is_verified ? 'Approved by an administrator' : 'Waiting for approval'} />
+                <Row label="Approval" value={u.is_verified ? 'Approved by an administrator' : rejected ? 'Rejected — see reason above' : 'Waiting for approval'} />
                 <Row label="Availability" value={u.is_available ? 'Available for assignments' : 'Not available right now'} />
                 {skills.length > 0 && (
                   <div style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
@@ -153,9 +169,13 @@ export default function AdminUserDetailsPage() {
         </div>
       )}
 
-      {modal && u && (
+      {(modal === 'block' || modal === 'unblock') && u && (
         <BlockUserModal user={u} mode={modal} onClose={() => setModal(null)}
-          onDone={() => { const m = modal; setModal(null); setToast({ title: 'Status Updated', message: m === 'block' ? 'The account has been blocked.' : 'The account has been unblocked.' }); load(); }} />
+          onDone={() => { const m = modal; setModal(null); setToast({ title: 'Status Updated', tone: m === 'block' ? 'warning' : 'success', message: m === 'block' ? 'The account has been blocked.' : 'The account has been unblocked.' }); load(); }} />
+      )}
+      {modal === 'reject' && u && (
+        <RejectVolunteerModal user={u} onClose={() => setModal(null)}
+          onDone={() => { setModal(null); setToast({ title: 'Application Rejected', tone: 'warning', message: 'The volunteer has been notified by the account status; they can be re-approved later if resolved.' }); load(); }} />
       )}
     </AdminLayout>
   );

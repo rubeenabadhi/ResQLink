@@ -105,7 +105,12 @@ class AccountFieldRulesMixin:
         return v.clean_name(value, 'Last name', min_len=1)
 
     def validate_phone_number(self, value):
-        return v.clean_phone(value, 'Phone number') if (value or '').strip() else None
+        if not (value or '').strip():
+            return None
+        phone = v.clean_phone(value, 'Phone number')
+        # On a profile update `self.instance` is the user: their own number is allowed to stay
+        instance = getattr(self, 'instance', None)
+        return v.ensure_phone_unique(phone, current_phone=getattr(instance, 'phone_number', None), exclude_pk=getattr(instance, 'pk', None))
 
     def validate_city(self, value):
         return v.clean_place(value, 'City') if (value or '').strip() else None
@@ -210,7 +215,9 @@ class VolunteerRegisterSerializer(BaseRegisterSerializer):
         }
 
     def validate_phone_number(self, value):
-        return v.clean_phone(value, 'Phone number')
+        # Required for volunteers, and also must not belong to another account
+        phone = v.clean_phone(value, 'Phone number')
+        return v.ensure_phone_unique(phone)
 
 
 # ----------------------------------------------------------------------------
@@ -250,8 +257,9 @@ class ResendOTPSerializer(serializers.Serializer):
 
     def validate_email(self, value):
         email = normalize_email(value)
-        if get_user_by_email(email) is None:
-            raise serializers.ValidationError('No account found with this email.')
+        user = get_user_by_email(email)
+        if user is None or user.is_deleted or not user.is_active:
+            raise serializers.ValidationError('No active account found with this email.')
         return email
 
     def validate(self, attrs):
@@ -264,8 +272,8 @@ class ForgotPasswordRequestSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         user = get_user_by_email(normalize_email(attrs['email']))
-        if user is None:
-            raise serializers.ValidationError({'email': 'No account registered with this email address.'})
+        if user is None or user.is_deleted or not user.is_active:
+            raise serializers.ValidationError({'email': 'No active account registered with this email address.'})
         check_resend_cooldown(user.email, EmailOTP.PURPOSE_PASSWORD_RESET)
         attrs['user'] = user
         return attrs
@@ -313,6 +321,8 @@ class LoginSerializer(serializers.Serializer):
         # Same message for "no such user" and "wrong password" so nobody can probe which accounts exist
         if user is None:
             raise serializers.ValidationError({'detail': 'Invalid username or password.'})
+        if user.is_deleted:
+            raise serializers.ValidationError({'detail': 'This account has been deleted.'})
         if not user.is_active:
             raise serializers.ValidationError({'detail': 'This user account is disabled.'})
         return {'user': UserSummarySerializer(user).data, 'tokens': generate_tokens_for_user(user)}

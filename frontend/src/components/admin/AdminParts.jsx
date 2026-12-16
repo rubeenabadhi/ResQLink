@@ -1,12 +1,10 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Inbox, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Inbox, RefreshCw, X, XCircle } from 'lucide-react';
 import { STATUS_STYLE, SEVERITY_STYLE, chip } from '../RequestParts.jsx';
 
 // Small pieces shared by every admin page: labels, stat cards, charts (hand-drawn SVG, no chart library),
 // pagination and the toast. Nothing here talks to the server.
-
-// "07 Dec 2026"
 export const fmtDate = (iso) => (iso
   ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
@@ -143,7 +141,7 @@ export const ErrorBlock = ({ message, onRetry }) => (
   }}>
     <AlertTriangle size={18} />
     <span style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{message}</span>
-    {onRetry && <button type="button" className="btn-outline" onClick={onRetry}>Try again</button>}
+    {onRetry && <button type="button" className="btn-outline" onClick={() => onRetry()}>Try again</button>}
   </div>
 );
 
@@ -194,15 +192,25 @@ export function Pager({ page, pages, onPage }) {
 }
 
 // Green "Status Updated" box in the top-right corner; disappears by itself
-export function Toast({ title, message, onClose }) {
+// Maps a toast "tone" to its icon + colour tokens. Defaults to 'success' so every
+// existing <Toast title message onClose /> call site (which never passed a tone)
+// keeps rendering exactly as it did before this was added.
+const TOAST_TONES = {
+  success: { Icon: CheckCircle2, color: 'var(--green)', border: 'var(--border-green)' },
+  warning: { Icon: AlertTriangle, color: 'var(--amber)', border: 'var(--border-amber)' },
+  error: { Icon: XCircle, color: 'var(--red)', border: 'var(--border-red)' },
+};
+
+export function Toast({ title, message, tone = 'success', onClose }) {
   useEffect(() => { const t = setTimeout(onClose, 4500); return () => clearTimeout(t); }, [onClose]);
+  const { Icon, color, border } = TOAST_TONES[tone] || TOAST_TONES.success;
   return createPortal(
     <div role="status" style={{
       position: 'fixed', top: 18, right: 18, zIndex: 1300, display: 'flex', gap: 10, alignItems: 'flex-start', maxWidth: 340,
-      background: 'var(--surface)', border: '1px solid var(--border-green)', borderLeft: '4px solid var(--green)',
+      background: 'var(--surface)', border: `1px solid ${border}`, borderLeft: `4px solid ${color}`,
       borderRadius: 10, padding: '12px 14px', boxShadow: 'var(--shadow-lg)',
     }}>
-      <CheckCircle2 size={18} style={{ color: 'var(--green)', marginTop: 1 }} />
+      <Icon size={18} style={{ color, marginTop: 1 }} />
       <div style={{ flex: 1 }}>
         <div style={{ fontWeight: 800, fontSize: 13.5, color: 'var(--text)' }}>{title}</div>
         <div style={{ fontSize: 12.5, color: 'var(--text-2)' }}>{message}</div>

@@ -4,7 +4,7 @@ import { api } from '../../api/client';
 import { InputField, ErrorSummary } from '../../components/UI';
 import { useFormValidation } from '../../hooks/useFormValidation';
 import { validatePassword, validateConfirm, validateRequired, PASSWORD_RULES } from '../../utils/validators';
-import { ShieldCheck, Lock, KeyRound, X, Check, Circle, CheckCircle2, Loader2, LogOut, Mail, User, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Lock, KeyRound, X, Check, Circle, CheckCircle2, Loader2, LogOut, Mail, User, ArrowRight, Trash2, AlertTriangle } from 'lucide-react';
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: 24, marginBottom: 20, boxShadow: 'var(--shadow-sm)' };
 const labelStyle = { fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-3)', marginBottom: 6, display: 'block' };
@@ -114,7 +114,28 @@ export default function SettingsPage() {
   const [profile, setProfile] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [showPw, setShowPw] = useState(false);
-  const [done, setDone] = useState(false);       // "Password updated" popup
+  const [done, setDone] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
+  const [delInput, setDelInput] = useState('');
+  const [delError, setDelError] = useState('');
+  const [delBusy, setDelBusy] = useState(false);
+  const [accountDeleted, setAccountDeleted] = useState(false);   // success pop-up
+
+  const confirmDeleteAccount = async (e) => {
+    e.preventDefault();
+    setDelError('');
+    const payload = profile?.has_password ? { password: delInput } : { confirm_text: delInput };
+    setDelBusy(true);
+    try {
+      await api.deleteAccount(payload);
+      setShowDelete(false);
+      setAccountDeleted(true);   // signing out happens when the user presses OK
+    } catch (err) {
+      setDelError(err?.data?.password?.[0] || err?.data?.confirm_text?.[0] || err?.data?.detail || err?.message || 'Could not delete account.');
+    } finally {
+      setDelBusy(false);
+    }
+  };       // "Password updated" popup
 
   useEffect(() => {
     api.getProfile().then(setProfile).catch(() => setLoadError('Could not load your account. Please refresh and try again.'));
@@ -179,7 +200,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Sign out */}
-        <div style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: 0 }}>
+        <div style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: profile.role !== 'ADMIN' ? 20 : 0 }}>
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Sign Out of Account</div>
             <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Safely log out of your ResQLink session on this device{user?.first_name ? `, ${user.first_name}` : ''}.</div>
@@ -188,7 +209,73 @@ export default function SettingsPage() {
             <LogOut size={14} /> Sign Out
           </button>
         </div>
+
+        {/* Delete account (soft delete) */}
+        {profile.role !== 'ADMIN' && (
+          <div style={{ ...card, borderColor: 'var(--border-red)', background: 'var(--red-soft)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: 0 }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--red-text)' }}>Delete Account</div>
+              <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
+                Deactivate your account and sign out. Past emergency records are retained for coordinator safety logs.
+              </div>
+            </div>
+            <button type="button" className="btn-danger" onClick={() => { setDelInput(''); setDelError(''); setShowDelete(true); }}
+              style={{ padding: '9px 16px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Trash2 size={14} /> Delete Account
+            </button>
+          </div>
+        )}
       </div>
+
+      {showDelete && (
+        <div role="dialog" aria-modal="true" aria-label="Delete account"
+          style={{ position: 'fixed', inset: 0, background: 'var(--overlay, rgba(15,23,42,0.55))', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <form onSubmit={confirmDeleteAccount} style={{ background: 'var(--surface)', borderRadius: 16, padding: '26px', maxWidth: 420, width: '100%', boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border-red)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <span style={{ width: 38, height: 38, borderRadius: 10, background: 'var(--red-soft)', color: 'var(--red-text)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <AlertTriangle size={18} />
+              </span>
+              <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text)' }}>Delete your account?</div>
+            </div>
+            <p style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55, margin: '0 0 16px' }}>
+              Your account will be deactivated immediately and you will no longer be able to sign in. Emergency history records remain preserved for safety auditing.
+            </p>
+            <label style={labelStyle} htmlFor="del-confirm">
+              {profile.has_password ? 'Enter your current password to confirm' : 'Type DELETE to confirm'}
+            </label>
+            <input
+              id="del-confirm"
+              className="input-field"
+              type={profile.has_password ? 'password' : 'text'}
+              value={delInput}
+              onChange={(e) => { setDelInput(e.target.value); setDelError(''); }}
+              placeholder={profile.has_password ? 'Current password' : 'DELETE'}
+            />
+            {delError && <div style={{ fontSize: 12, color: 'var(--red-text)', marginTop: 6 }}>{delError}</div>}
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 18 }}>
+              <button type="button" className="btn-outline" onClick={() => setShowDelete(false)} disabled={delBusy} style={{ padding: '9px 14px', borderRadius: 8 }}>Cancel</button>
+              <button type="submit" className="btn-danger" disabled={delBusy || !delInput.trim()} style={{ padding: '9px 16px', borderRadius: 8 }}>
+                {delBusy ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Account deleted: success pop-up */}
+      {accountDeleted && (
+        <div role="dialog" aria-modal="true" aria-label="Account deleted"
+          style={{ position: 'fixed', inset: 0, background: 'var(--overlay, rgba(15,23,42,0.55))', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ background: 'var(--surface)', borderRadius: 16, padding: '32px 30px', maxWidth: 380, width: '100%', textAlign: 'center', boxShadow: 'var(--shadow-lg)' }}>
+            <div style={{ width: 58, height: 58, borderRadius: '50%', background: 'var(--teal-soft)', color: 'var(--teal-text)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
+              <CheckCircle2 size={30} />
+            </div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text)' }}>Account Deleted</div>
+            <p style={{ fontSize: 13, color: 'var(--text-2)', margin: '8px 0 20px' }}>Your account has been deleted. Thank you for being part of ResQLink.</p>
+            <button className="btn-dark" onClick={logout} style={{ width: '100%', padding: '11px', borderRadius: 8 }}>OK</button>
+          </div>
+        </div>
+      )}
 
       {showPw && (
         <ChangePasswordModal

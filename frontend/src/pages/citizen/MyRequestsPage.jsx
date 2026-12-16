@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import useAutoRefresh from '../../hooks/useAutoRefresh.js';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import StatCard from '../../components/StatCard';
+import ConfirmDialog from '../../components/ConfirmDialog';
+import { Toast } from '../../components/admin/AdminParts.jsx';
 import { PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip } from '../../components/RequestParts';
 import {
   MapPin, Users, Clock, Plus, Loader2, Inbox, Search, Phone, FileText,
-  ListChecks, Activity, CheckCircle2, Hourglass, ChevronLeft, ChevronRight
+  ListChecks, Activity, CheckCircle2, Hourglass, ChevronLeft, ChevronRight, Trash2
 } from 'lucide-react';
 
 // ── Status groups ────────────────────────────────────────────────────────────
@@ -18,7 +21,9 @@ const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: 'numer
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
 
 export default function MyRequestsPage() {
-  const { navigateTo } = useAuth();
+  const { navigateTo, pageParams } = useAuth();
+  const [toDelete, setToDelete] = useState(null);                 // the request waiting for the Yes / No answer
+  const [toast, setToast] = useState(pageParams?.notice ? { title: 'Done', message: pageParams.notice, tone: 'success' } : null);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,6 +41,19 @@ export default function MyRequestsPage() {
       .catch(() => setError('Could not load your requests. Please refresh and try again.'))
       .finally(() => setLoading(false));
   }, []);
+
+  // Live: statuses change on their own as volunteers and the coordinator act (a failed refresh is ignored)
+  useAutoRefresh(() => {
+    api.getCitizenHistory().then((data) => setItems(Array.isArray(data) ? data : data?.results || [])).catch(() => {});
+  }, 8000);
+
+  // Soft delete: the request leaves this list, the coordinators keep their record
+  const confirmDelete = async () => {
+    await api.citizenDeleteEmergency(toDelete.id);
+    setItems((cur) => cur.filter((x) => x.id !== toDelete.id));
+    setToDelete(null);
+    setToast({ title: 'Request deleted', message: 'It has been removed from your history.', tone: 'success' });
+  };
 
   const counts = useMemo(() => ({
     total: items.length,
@@ -189,6 +207,11 @@ export default function MyRequestsPage() {
                         <button className="btn-outline" onClick={() => navigateTo('request-details', { id: e.id })} style={{ padding: '7px 12px', borderRadius: 8, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
                           <FileText size={13} /> View Details
                         </button>
+                        {['RESOLVED', 'CANCELLED'].includes(e.status) && (
+                          <button className="btn-outline" onClick={() => setToDelete(e)} style={{ marginTop: 6, padding: '7px 12px', borderRadius: 8, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', color: 'var(--red-text)' }}>
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -214,6 +237,12 @@ export default function MyRequestsPage() {
         )}
       </div>
 
+      {toDelete && (
+        <ConfirmDialog tone="danger" title="Delete this request?" confirmLabel="Yes, delete" cancelLabel="No"
+          message={`${toDelete.tracking_id} will disappear from your list. The coordinators keep a record of it for safety.`}
+          onConfirm={confirmDelete} onClose={() => setToDelete(null)} />
+      )}
+      {toast && <Toast {...toast} onClose={() => setToast(null)} />}
     </div>
   );
 }

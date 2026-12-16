@@ -5,7 +5,7 @@ import Avatar from './Avatar.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
 
 export default function Navbar() {
-  const { user, logout, currentPage, navigateTo } = useAuth();
+  const { user, logout, currentPage, navigateTo, homeFor } = useAuth();
 
   return (
     <header style={{
@@ -41,12 +41,16 @@ export default function Navbar() {
           </div>
         </div>
 
-        {/* Center Nav Links: a logged-in citizen gets Dashboard + My Requests, everyone else gets Home */}
+        {/* Center Nav Links: each role gets its own Dashboard plus the pages that matter to it */}
         <nav style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
           {(user
             ? [
-                { label: 'Dashboard', page: 'dashboard' },
+                { label: 'Dashboard', page: homeFor(user.role) },
                 ...(user.role === 'CITIZEN' ? [{ label: 'My Requests', page: 'my-requests' }] : []),
+                ...(user.role === 'VOLUNTEER' ? [
+                  { label: 'Available Requests', page: 'volunteer-available' },
+                  { label: 'My Assignments', page: 'volunteer-my-assignments' },
+                ] : []),
               ]
             : [{ label: 'Home', page: 'home' }]
           ).map((item) => (

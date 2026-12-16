@@ -216,7 +216,8 @@ class AdminUserListSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'display_id', 'username', 'email', 'full_name', 'phone_number', 'city', 'role', 'role_display',
-            'is_active', 'is_verified', 'is_email_verified', 'has_avatar', 'created_at', 'last_login',
+            'is_active', 'is_verified', 'is_email_verified', 'is_available', 'skills', 'vehicle_type',
+            'has_avatar', 'created_at', 'last_login',
         ]
 
     def get_full_name(self, obj):
@@ -261,6 +262,14 @@ class AdminUserListView(APIView):
             qs = qs.filter(is_active=False)
         elif state == 'pending':  # volunteers waiting for approval
             qs = qs.filter(role=UserRole.VOLUNTEER, is_verified=False, is_active=True)
+        elif state == 'verified':  # volunteers an Admin has already approved
+            qs = qs.filter(role=UserRole.VOLUNTEER, is_verified=True, is_active=True)
+
+        availability = params.get('availability')
+        if availability == 'available':
+            qs = qs.filter(is_available=True)
+        elif availability == 'unavailable':
+            qs = qs.filter(is_available=False)
 
         text = (params.get('q') or '').strip()
         if text:
@@ -286,6 +295,8 @@ class AdminUserListView(APIView):
             active=Count('id', filter=Q(is_active=True)),
             blocked=Count('id', filter=Q(is_active=False)),
             pending=Count('id', filter=Q(role=UserRole.VOLUNTEER, is_verified=False, is_active=True)),
+            verified_volunteers=Count('id', filter=Q(role=UserRole.VOLUNTEER, is_verified=True, is_active=True)),
+            available_volunteers=Count('id', filter=Q(role=UserRole.VOLUNTEER, is_verified=True, is_active=True, is_available=True)),
         )
         return Response({
             'count': count, 'page': page, 'pages': pages, 'page_size': page_size,
@@ -355,6 +366,10 @@ class AdminUnblockUserView(APIView):
         target = get_object_or_404(User, pk=pk)
         if target.is_active:
             return Response({'detail': 'This user is not blocked.'}, status=status.HTTP_400_BAD_REQUEST)
+        if target.is_deleted:
+            # The user deleted this account themselves; it is not a block an admin can lift
+            return Response({'detail': 'This account was deleted by the user and cannot be unblocked.'},
+                            status=status.HTTP_400_BAD_REQUEST)
         target.is_active = True
         target.block_reason = ''
         target.blocked_at = None

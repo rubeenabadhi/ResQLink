@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { api, getAuthToken, setAuthToken, removeAuthToken } from '../api/client';
+import { clearSavedFilters } from '../hooks/usePersistedState.js';
 
 const AuthContext = createContext();
 
@@ -14,26 +15,45 @@ const PAGE_PATHS = {
   'success': '/success',
   'forgot-password': '/forgot-password',
   'dashboard': '/dashboard',
+  'volunteer-dashboard': '/volunteer/dashboard',
+  'volunteer-available': '/volunteer/available-requests',
+  'volunteer-available-details': '/volunteer/available-requests/details',
+  'volunteer-my-assignments': '/volunteer/my-assignments',
   'guest-track': '/track',
   'report': '/report',
   'profile': '/profile',
   'my-requests': '/my-requests',
   'request-details': '/request-details',
+  'request-feedback': '/request-feedback',
   'settings': '/settings',
+  'call': '/call',
   // Admin panel
   'admin-login': '/admin/login',
   'admin-dashboard': '/admin',
   'admin-users': '/admin/users',
   'admin-user-details': '/admin/users/details',
+  'admin-emergencies': '/admin/emergencies',
+  'admin-emergency-offers': '/admin/emergencies/offers',
+  'admin-assignments': '/admin/assignments',
+  'admin-assignment-details': '/admin/assignments/details',
+  'admin-monitoring': '/admin/monitoring',
+  'admin-feedback': '/admin/feedback',
+  'admin-volunteers': '/admin/volunteers',
 };
 // Reverse lookup: URL path -> page key
 const PATH_PAGES = Object.fromEntries(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page]));
 
 // Pages that need a logged-in user
-const PROTECTED_PAGES = ['dashboard', 'profile', 'my-requests', 'request-details', 'settings'];
+const PROTECTED_PAGES = [
+  'dashboard', 'volunteer-dashboard', 'volunteer-available', 'volunteer-available-details', 'volunteer-my-assignments',
+  'profile', 'my-requests', 'request-details', 'request-feedback', 'settings', 'call',
+];
 
 // Pages only an ADMIN may open (the server checks the role again on every API call)
-const ADMIN_PAGES = ['admin-dashboard', 'admin-users', 'admin-user-details'];
+const ADMIN_PAGES = ['admin-dashboard', 'admin-users', 'admin-user-details', 'admin-emergencies', 'admin-emergency-offers', 'admin-assignments', 'admin-assignment-details', 'admin-monitoring', 'admin-feedback', 'admin-volunteers'];
+
+// Pages only a VOLUNTEER may open
+const VOLUNTEER_PAGES = ['volunteer-dashboard', 'volunteer-available', 'volunteer-available-details', 'volunteer-my-assignments'];
 
 // Pages a logged-in user has no reason to see (they are sent to their dashboard instead)
 const GUEST_ONLY_PAGES = ['login', 'register-citizen', 'register-volunteer', 'forgot-password'];
@@ -42,7 +62,9 @@ const GUEST_ONLY_PAGES = ['login', 'register-citizen', 'register-volunteer', 'fo
 function savedRole() {
   try { return JSON.parse(localStorage.getItem('resqlink_user'))?.role || null; } catch { return null; }
 }
-const homeFor = (role) => (role === 'ADMIN' ? 'admin-dashboard' : 'dashboard');
+// Where a logged-in user's own "Dashboard" link should take them. Exported through the
+// provider (below) so any page/component can route a user home without hardcoding 'dashboard'.
+const homeFor = (role) => (role === 'ADMIN' ? 'admin-dashboard' : role === 'VOLUNTEER' ? 'volunteer-dashboard' : 'dashboard');
 
 // Decide which page is really allowed, given the login state and the data the page needs.
 function guardPage(page, params) {
@@ -52,10 +74,20 @@ function guardPage(page, params) {
     if (!loggedIn) return 'admin-login';                          // not signed in: admin door
     if (role !== 'ADMIN') return 'dashboard';                     // signed in but not an admin
     if (page === 'admin-user-details' && !params?.id) return 'admin-users';   // details need a user id
+    if (page === 'admin-emergency-offers' && !params?.id) return 'admin-emergencies';  // offers need an emergency id
+    if (page === 'admin-assignment-details' && !params?.id) return 'admin-emergencies';  // assignment details need an emergency id
+    return page;
+  }
+  if (VOLUNTEER_PAGES.includes(page)) {
+    if (!loggedIn) return 'login';                                // not signed in
+    if (role !== 'VOLUNTEER') return homeFor(role);                // signed in but not a volunteer
+    if (page === 'volunteer-available-details' && !params?.id) return 'volunteer-available';  // details need a request id
     return page;
   }
   if (page === 'admin-login') return loggedIn && role === 'ADMIN' ? 'admin-dashboard' : page;
-  if (page === 'dashboard' && loggedIn && role === 'ADMIN') return 'admin-dashboard';  // admins have their own dashboard
+  if (page === 'dashboard' && loggedIn && (role === 'ADMIN' || role === 'VOLUNTEER')) return homeFor(role);  // each role has its own dashboard
+  if (page === 'request-feedback' && loggedIn && !params?.id) return 'my-requests';   // feedback needs a request id
+  if (page === 'call' && loggedIn && !params?.id) return homeFor(role);   // a call needs a request id
   if (PROTECTED_PAGES.includes(page) && !loggedIn) return 'login'; // protected pages need a login
   if (GUEST_ONLY_PAGES.includes(page) && loggedIn) return homeFor(role);
   if (page === 'otp-verify' && !params?.email) return 'login';    // OTP page is useless without an email
@@ -156,6 +188,7 @@ export function AuthProvider({ children }) {
     setUser(null);
     setToken(null);
     removeAuthToken();
+    clearSavedFilters();   // the next person to log in starts with empty filters
     navigateTo(wasAdmin ? 'admin-login' : 'home', {}, { replace: true });
   };
 
@@ -206,7 +239,8 @@ export function AuthProvider({ children }) {
       loginWithGoogle,
       handleLoginSuccess,
       logout,
-      setUser
+      setUser,
+      homeFor
     }}>
       {children}
     </AuthContext.Provider>

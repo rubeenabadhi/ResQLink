@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import usePersistedState from '../../hooks/usePersistedState.js';
 import { Search, Users, UserCheck, ShieldOff, ShieldCheck, FilterX, Info } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -21,11 +22,14 @@ function useDebounced(value, ms = 350) {
 export default function AdminUsersPage() {
   const { navigateTo, pageParams, user: me } = useAuth();
   // The dashboard can open this page already filtered (e.g. { status: 'pending' })
-  const [role, setRole] = useState('');
-  const [status, setStatus] = useState(pageParams?.status === 'pending' ? 'pending' : '');
-  const [search, setSearch] = useState('');
-  const [pageSize, setPageSize] = useState(10);
-  const [page, setPage] = useState(1);
+  // Filters, search and page are remembered, so Back from a Details page returns to the same list view
+  const [role, setRole] = usePersistedState('users.role', '');
+  const [status, setStatus] = usePersistedState('users.status', '');
+  const [search, setSearch] = usePersistedState('users.search', '');
+  const [pageSize, setPageSize] = usePersistedState('users.pageSize', 10);
+  const [page, setPage] = usePersistedState('users.page', 1);
+  // A dashboard shortcut ({ status: 'pending' }) overrides the remembered status
+  useEffect(() => { if (pageParams?.status === 'pending') setStatus('pending'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -33,7 +37,10 @@ export default function AdminUsersPage() {
   const [toast, setToast] = useState(null);
   const q = useDebounced(search.trim());
 
-  useEffect(() => { setPage(1); }, [role, status, q, pageSize]);   // any filter change goes back to page 1
+  // Any filter change goes back to page 1 (compared by value so the restored page survives the first render)
+  const filterSig = JSON.stringify([role, status, q, pageSize]);
+  const prevSig = useRef(filterSig);
+  useEffect(() => { if (prevSig.current !== filterSig) { prevSig.current = filterSig; setPage(1); } }, [filterSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(() => {
     let stale = false;   // ignore the answer of an old request if a newer one was sent
@@ -55,7 +62,7 @@ export default function AdminUsersPage() {
 
   const finished = (mode) => {
     setModal(null);
-    setToast({ title: 'Status Updated', message: mode === 'block' ? 'The account has been blocked.' : 'The account has been unblocked.' });
+    setToast({ title: 'Status Updated', tone: mode === 'block' ? 'warning' : 'success', message: mode === 'block' ? 'The account has been blocked.' : 'The account has been unblocked.' });
     load();
   };
 
@@ -100,7 +107,7 @@ export default function AdminUsersPage() {
         ) : (
           <div style={{ overflowX: 'auto', opacity: loading ? 0.6 : 1, transition: 'opacity .15s' }}>
             <table className="table">
-              <thead><tr><th>User ID</th><th>Name</th><th>Email address</th><th>Role</th><th>Account status</th><th>Registered</th><th>Actions</th></tr></thead>
+              <thead><tr><th>User ID</th><th>Name</th><th>Email address</th><th>Role</th><th>Account status</th><th>Availability</th><th>Registered</th><th>Actions</th></tr></thead>
               <tbody>
                 {data.results.map((u) => {
                   const blocked = !u.is_active;
@@ -120,10 +127,17 @@ export default function AdminUsersPage() {
                       <td style={{ color: 'var(--text-2)', textDecoration: blocked ? 'line-through' : 'none', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={u.email}>{u.email}</td>
                       <td><RoleChip role={u.role} label={u.role_display} /></td>
                       <td><AccountChip user={u} /></td>
+                      <td>
+                        {u.role === 'VOLUNTEER' ? (
+                          <span style={{ fontSize: 11.5, fontWeight: 700, padding: '3px 9px', borderRadius: 999, whiteSpace: 'nowrap', background: u.is_available ? 'var(--green-soft)' : 'var(--surface-2)', color: u.is_available ? 'var(--green-text)' : 'var(--text-3)', border: `1px solid ${u.is_available ? 'var(--border-green)' : 'var(--border)'}` }}>
+                            {u.is_available ? 'Available' : 'Unavailable'}
+                          </span>
+                        ) : <span style={{ color: 'var(--text-3)', fontSize: 12 }}>—</span>}
+                      </td>
                       <td style={{ whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{fmtDate(u.created_at)}</td>
                       <td>
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          <button type="button" className="btn-primary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => navigateTo('admin-user-details', { id: u.id })}>Details</button>
+                          <button type="button" className="btn-primary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => navigateTo('admin-user-details', { id: u.id, back: 'admin-users' })}>Details</button>
                           {!protectedRow && (blocked ? (
                             <button type="button" className="btn-teal" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => setModal({ user: u, mode: 'unblock' })}>Unblock</button>
                           ) : (

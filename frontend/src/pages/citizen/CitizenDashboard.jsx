@@ -188,7 +188,7 @@ export default function CitizenDashboard() {
                     View Details <ChevronRight size={14} />
                   </button>
                 </div>
-                {featured.latitude != null && featured.longitude != null ? (
+                {featured.latitude !== null && featured.longitude !== null ? (
                   <MiniMap lat={Number(featured.latitude)} lng={Number(featured.longitude)} />
                 ) : (
                   <div style={{ minHeight: 200, borderRadius: 12, background: 'var(--surface-2)', border: '1px dashed var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 16, color: 'var(--text-3)', fontSize: 13 }}>

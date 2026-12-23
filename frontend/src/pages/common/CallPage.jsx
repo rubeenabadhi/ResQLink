@@ -88,7 +88,7 @@ export default function CallPage() {
       cancelled = true;
       // The caller is leaving: stop ringing everyone else
       if (ringId) api.endCallRing(ringId).catch(() => {});
-      try { apiRef.current?.dispose(); } catch (e) { /* already closed */ }
+      try { apiRef.current?.dispose(); } catch { /* already closed */ }
       apiRef.current = null;
     };
   }, [id, mode]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -40,6 +40,11 @@ services:
       context: ./backend
     container_name: resqlink_celery
     restart: on-failure
+    # Same DNS fix as `backend` below — this worker also needs to reach the outside world
+    # (Groq AI, and now Cloudinary) and hit the same "Could not resolve host" problem.
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     command: celery -A config worker --loglevel=info
     volumes:
       - ./backend:/app
@@ -71,6 +76,12 @@ services:
       dockerfile: Dockerfile
     container_name: resqlink_backend
     restart: on-failure
+    # Fix for "Could not resolve host: api.cloudinary.com" / the earlier Groq DNS failures:
+    # Docker's own embedded DNS wasn't resolving external hostnames on this machine, so this
+    # points the container straight at Google's and Cloudflare's public DNS resolvers instead.
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     command: >
       sh -c "python manage.py migrate &&
              python manage.py runserver 0.0.0.0:8000"

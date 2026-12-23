@@ -56,7 +56,7 @@ export default function AdminFeedbackPage() {
 
   const sum = data?.summary;
   const dist = sum?.distribution || {};
-  const pct = (v) => (v == null ? '—' : `${v}%`);
+  const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 
   return (
     <AdminLayout active="admin-feedback" title="Complaints & Feedback"
@@ -142,7 +142,7 @@ export default function AdminFeedbackPage() {
                   </div>
 
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                    {f.response_helpful != null && (
+                    {f.response_helpful !== null && f.response_helpful !== undefined && (
                       <span style={{ fontSize: 12, fontWeight: 700, padding: '3px 10px', borderRadius: 999,
                         background: f.response_helpful ? 'var(--green-soft)' : 'var(--red-soft)', color: f.response_helpful ? 'var(--green-text)' : 'var(--red-text)' }}>
                         {f.response_helpful ? 'Fast & helpful' : 'Not fast / helpful'}

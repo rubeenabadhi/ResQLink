@@ -6,8 +6,8 @@ import StatCard from '../../components/StatCard';
 import { PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip, fmtDateTime } from '../../components/RequestParts.jsx';
 import { EmptyState, Toast } from '../../components/admin/AdminParts.jsx';
 import {
-  AlertTriangle, ShieldCheck, Hourglass, XCircle, UserRound, ClipboardList, PhoneCall,
-  BookOpen, Loader2, ToggleLeft, ToggleRight, Clock, Sparkles, Search, CheckCircle2, ChevronRight,
+  AlertTriangle, Hourglass, XCircle, UserRound, ClipboardList, PhoneCall,
+  BookOpen, Loader2, ToggleLeft, ToggleRight, Clock, Search, CheckCircle2, ChevronRight,
   MapPin, Radio, HeartHandshake, Activity, Compass, History,
 } from 'lucide-react';
 
@@ -50,7 +50,6 @@ export default function VolunteerDashboard() {
   const activeAssignments = confirmed.filter((o) => o.emergency.status !== 'RESOLVED' && o.emergency.status !== 'CANCELLED');
   const completedAssignments = confirmed.filter((o) => o.emergency.status === 'RESOLVED');
   const pendingOffers = offers.filter((o) => o.status === 'PENDING');
-  const confirmedCount = confirmed.length;
   const pendingCount = pendingOffers.length;
 
   // A small, honest "Recent Activity" feed built from real offer history (no fabricated events).

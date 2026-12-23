@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Loader2, Lock, Star, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
-import { PAGE_MAX, RequestStyles, Panel, STATUS_STYLE, chip, fmtDateTime } from '../../components/RequestParts';
+import { RequestStyles, Panel, STATUS_STYLE, chip, fmtDateTime } from '../../components/RequestParts';
 
 // Words shown under the stars
 const RATING_LABELS = ['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'];

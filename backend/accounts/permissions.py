@@ -15,9 +15,9 @@ class IsVolunteer(BasePermission):
 class IsAdminRole(BasePermission):
     def has_permission(self, request, view):
         return bool(
-            request.user and request.user.is_authenticated and (
-                request.user.role == UserRole.ADMIN or request.user.is_staff or request.user.is_superuser
-            )
+            request.user
+            and request.user.is_authenticated
+            and (request.user.role == UserRole.ADMIN or request.user.is_staff or request.user.is_superuser)
         )
 
 
@@ -26,7 +26,7 @@ class IsAdminOrVolunteer(BasePermission):
         if not (request.user and request.user.is_authenticated):
             return False
         return bool(
-            request.user.role in (UserRole.ADMIN, UserRole.VOLUNTEER) or
-            request.user.is_staff or
-            request.user.is_superuser
+            request.user.role in (UserRole.ADMIN, UserRole.VOLUNTEER)
+            or request.user.is_staff
+            or request.user.is_superuser
         )

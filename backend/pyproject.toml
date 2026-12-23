@@ -1,0 +1,13 @@
+# black: an auto-formatter, so code style (quotes, spacing, line wrapping)
+# never has to be argued about by hand. Run `black .` from backend/ before
+# committing. It never changes logic, only formatting.
+[tool.black]
+line-length = 120
+target-version = ["py312"]
+exclude = '''
+/(
+    migrations
+  | \.venv
+  | venv
+)/
+'''

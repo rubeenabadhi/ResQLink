@@ -1,4 +1,5 @@
 """Small, reusable authentication helpers (used by the normal login and the Admin login)."""
+
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
@@ -10,7 +11,7 @@ def find_user_by_identifier(identifier):
     Look a user up by username OR email (case-insensitive) with ONE query, using Q objects.
     An exact username match wins if the text happens to match one user's username and another's email.
     """
-    identifier = (identifier or '').strip()
+    identifier = (identifier or "").strip()
     if not identifier:
         return None
     matches = list(User.objects.filter(Q(username__iexact=identifier) | Q(email__iexact=identifier))[:2])

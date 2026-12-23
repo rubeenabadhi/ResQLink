@@ -278,7 +278,7 @@ export default function ReportEmergencyPage() {
           value={{ address, lat: coords?.lat ?? null, lng: coords?.lng ?? null }}
           onChange={({ address: a, lat, lng }) => {
             setAddress(a);
-            setCoords(lat != null && lng != null ? { lat: +lat.toFixed(6), lng: +lng.toFixed(6) } : null);
+            setCoords(lat !== null && lng !== null ? { lat: +lat.toFixed(6), lng: +lng.toFixed(6) } : null);
           }}
         />
 

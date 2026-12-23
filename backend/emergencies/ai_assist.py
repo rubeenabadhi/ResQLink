@@ -1,10 +1,16 @@
 import json
+import logging
 import re
 import urllib.request
+from urllib.error import URLError
 
 from django.conf import settings
 
 from .models import IncidentCategory, SeverityLevel
+
+# Logs to the 'emergencies' logger configured in settings.LOGGING, so a failed
+# Groq call shows up in logs/resqlink.log instead of disappearing silently.
+logger = logging.getLogger(__name__)
 
 SEVERITY_ORDER = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
 
@@ -200,7 +206,22 @@ def _llm_call(description, categories):
         with urllib.request.urlopen(req, timeout=6) as resp:
             content = json.loads(resp.read().decode())['choices'][0]['message']['content']
         return json.loads(content)
+    except (URLError, TimeoutError) as exc:
+        # The container could not reach Groq at all (no internet from inside
+        # Docker, DNS lookup failed, request timed out). This is an
+        # *environment* problem, not a code bug, and — if the network really
+        # is down — it will happen on every single report until the network
+        # is fixed. Logging the full traceback every time would flood
+        # logs/resqlink.log with the same 40-line stack over and over, so we
+        # log one short line instead. We still always fall back to the rules
+        # engine so incident reporting itself is never blocked by this.
+        logger.warning('Groq AI-assist unreachable (%s); falling back to the rules engine', exc)
+        return None
     except Exception:
+        # Anything else (bad/missing key rejected by Groq, a malformed JSON
+        # reply, etc.) is unexpected, so this one keeps the full traceback —
+        # it is the kind of failure worth debugging, not just an offline box.
+        logger.exception('Groq AI-assist call failed; falling back to the rules engine')
         return None
 
 

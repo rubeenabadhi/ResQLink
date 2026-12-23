@@ -1,11 +1,12 @@
 import uuid
 import secrets
 from django.core.validators import RegexValidator
-from django.core.files.storage import FileSystemStorage
 from django.db import models
 from django.db.models.functions import Lower
 from django.conf import settings
 from django.utils import timezone
+
+from config.storage_backends import private_storage
 
 
 def generate_tracking_id():
@@ -23,14 +24,7 @@ def generate_guest_token():
 # ==========================================
 
 class EmergencyCategory(models.TextChoices):
-    """
-    Emergency categories aligned with Figma UI designs:
-    - Medical Assistance
-    - Flood & Rescue
-    - Food & Water
-    - Shelter & Supplies
-    Plus critical operational types (Fire, Accident, Other).
-    """
+ 
     MEDICAL = 'MEDICAL', 'Medical Assistance'
     FLOOD_RESCUE = 'FLOOD_RESCUE', 'Flood & Rescue'
     FOOD_WATER = 'FOOD_WATER', 'Food & Water'
@@ -282,8 +276,18 @@ class IncidentCategory(models.Model):
 
 
 def get_private_storage():
-    """Emergency photos live OUTSIDE the public /media/ folder: they are never served by a plain URL."""
-    return FileSystemStorage(location=settings.BASE_DIR / 'private_media')
+    """Emergency photos live OUTSIDE the public /media/ folder: they are never served by a plain URL.
+
+    This function's BODY now just calls the one shared config.storage_backends.private_storage()
+    (local disk, or S3 once AWS_* env vars are set — see that module; also used by
+    accounts.models.get_avatar_storage, so both private uploads in the project share one
+    definition of "private" instead of two copies of the same FileSystemStorage line). The
+    function itself stays here, under this exact name, because
+    migrations/0003_incident_categories_and_media.py already serialized the dotted path
+    emergencies.models.get_private_storage — renaming or removing it would need a new migration
+    for a field that hasn't actually changed.
+    """
+    return private_storage()
 
 
 class EmergencyMedia(models.Model):

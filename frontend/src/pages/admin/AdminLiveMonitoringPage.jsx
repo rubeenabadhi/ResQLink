@@ -41,7 +41,7 @@ function LiveIncidentsMap({ incidents, onOpen }) {
     if (!map || !layer || !L) return;
 
     layer.clearLayers();
-    const pinned = incidents.filter((i) => i.latitude != null && i.longitude != null);
+    const pinned = incidents.filter((i) => i.latitude !== null && i.longitude !== null);
     if (pinned.length === 0) return;
 
     const bounds = [];

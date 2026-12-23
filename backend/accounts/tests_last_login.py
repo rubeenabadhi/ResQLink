@@ -1,7 +1,7 @@
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from accounts.models import CustomUser, UserRole
+from accounts.models import UserRole
 from emergencies.tests_offers import make_user, PASSWORD
 
 

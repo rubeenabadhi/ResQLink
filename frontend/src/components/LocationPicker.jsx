@@ -73,9 +73,9 @@ export default function LocationPicker({ value, onChange }) {
   // ── Keep the pin in step with lat/lng ──
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || window.L == null) return;
+    if (!map || window.L === null || window.L === undefined) return;
     const L = window.L;
-    if (lat == null || lng == null) {
+    if (lat === null || lng === null) {
       if (markerRef.current) { markerRef.current.remove(); markerRef.current = null; }
       return;
     }

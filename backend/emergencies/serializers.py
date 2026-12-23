@@ -2,7 +2,7 @@ import re
 from rest_framework import serializers
 from .models import (
     EmergencyFeedback, EmergencyRequest, EmergencyStatusUpdate, IncidentCategory, VolunteerOffer,
-    generate_guest_token, generate_tracking_id,
+    generate_guest_token,
 )
 
 

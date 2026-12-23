@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Users, Siren, AlertTriangle, HeartHandshake, Building2, HandCoins, UserCheck, FileText, ShieldCheck, BadgeCheck, CircleCheck, UserPlus, Clock3,
+  Users, Siren, AlertTriangle, HeartHandshake, Building2, HandCoins, UserCheck, FileText, BadgeCheck, CircleCheck, UserPlus, Clock3,
 } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';

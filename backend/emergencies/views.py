@@ -6,16 +6,16 @@ import secrets
 import hmac
 import hashlib
 from django.conf import settings
-from django.shortcuts import get_object_or_404
+from django.core.files.storage import FileSystemStorage
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404, redirect
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.throttling import SimpleRateThrottle
-from PIL import Image
-from django.db import transaction
 from datetime import timedelta
 from django.db.models import Q
 from django.utils import timezone
-from .models import EmergencyRequest, EmergencyStatus, EmergencyStatusUpdate, EmergencyMedia, IncidentCategory, VolunteerOffer, CallRing
-from . import ai_assist
+from .models import EmergencyMedia, EmergencyRequest, EmergencyStatus, IncidentCategory, VolunteerOffer, CallRing
+from . import ai_assist, services
 from .serializers import (
     CitizenEmergencyCreateSerializer,
     GuestEmergencyCreateSerializer,
@@ -30,7 +30,9 @@ from accounts.models import UserRole
 
 # An emergency can still take on a volunteer while it is in any of these stages.
 # Once it leaves this list (ASSIGNED onwards) it is no longer "available" to apply for.
-OPEN_STATUSES = [EmergencyStatus.REPORTED, EmergencyStatus.VERIFIED, EmergencyStatus.ACKNOWLEDGED]
+# This is the one shared definition (services.OPEN_STATUSES) — kept as a plain
+# name here too so the read-only list view below doesn't need a services. prefix.
+OPEN_STATUSES = services.OPEN_STATUSES
 
 
 class _IpThrottle(SimpleRateThrottle):
@@ -226,16 +228,16 @@ class AiAssistView(APIView):
         return Response(ai_assist.assist(description[:2000], people), status=status.HTTP_200_OK)
 
 
-MAX_PHOTOS = 3
-MAX_PHOTO_BYTES = 5 * 1024 * 1024
-ALLOWED_FORMATS = {'JPEG': 'image/jpeg', 'PNG': 'image/png', 'WEBP': 'image/webp'}
-
-
 class EmergencyMediaUploadView(APIView):
     """
     Attach up to 3 photos to a report. Allowed for the citizen who owns the report, or for a guest who
     holds the report's tracking token. Anyone else gets the same 404 (no hint that the report exists).
     Files are stored in a private folder and are not reachable by a public URL.
+
+    This view's only job is to answer "who is asking, and may THEY attach a photo to THIS report" —
+    an access-control question tied to this one HTTP request (the tracking token in the body).
+    Everything about what makes a valid photo (count, size, real file format) is a business rule
+    that has nothing to do with HTTP, so it lives in services.attach_media() instead.
     """
     permission_classes = [AllowAny]
     parser_classes = [MultiPartParser, FormParser]
@@ -253,38 +255,91 @@ class EmergencyMediaUploadView(APIView):
         if not allowed:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        files = request.FILES.getlist('images')
-        if not files:
-            return Response({"detail": "No photos received."}, status=status.HTTP_400_BAD_REQUEST)
-        if emergency.media.count() + len(files) > MAX_PHOTOS:
-            return Response({"detail": f"You can attach at most {MAX_PHOTOS} photos."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            count = services.attach_media(emergency, request.FILES.getlist('images'))
+        except services.ServiceError as exc:
+            return Response(exc.body, status=exc.status_code)
+        return Response({"message": "Photos attached.", "count": count}, status=status.HTTP_201_CREATED)
 
-        checked = []
-        for f in files:
-            if f.size > MAX_PHOTO_BYTES:
-                return Response({"detail": f"{f.name} is larger than 5 MB."}, status=status.HTTP_400_BAD_REQUEST)
-            try:
-                # Look at the real file content, not the name or the browser-supplied type
-                img = Image.open(f)
-                fmt = img.format
-                img.verify()
-            except Exception:
-                return Response({"detail": f"{f.name} is not a valid image."}, status=status.HTTP_400_BAD_REQUEST)
-            if fmt not in ALLOWED_FORMATS:
-                return Response({"detail": "Only JPG, PNG or WEBP photos are allowed."}, status=status.HTTP_400_BAD_REQUEST)
-            f.seek(0)
-            checked.append((f, ALLOWED_FORMATS[fmt]))
 
-        for f, content_type in checked:
-            EmergencyMedia.objects.create(emergency=emergency, image=f, content_type=content_type, size_bytes=f.size)
-        return Response({"message": "Photos attached.", "count": emergency.media.count()}, status=status.HTTP_201_CREATED)
+def _media_access(request, emergency):
+    """
+    Same three ways of proving "I may see this report's photos" as every other media/call
+    endpoint on this request: the reporter (logged in, or a guest holding the tracking
+    token — same check EmergencyMediaUploadView.post() above uses), a confirmed team
+    member, or an Admin.
+    """
+    user = request.user
+    if user.is_authenticated:
+        is_admin = user.role == UserRole.ADMIN or user.is_staff or user.is_superuser
+        if is_admin or emergency.reporter_id == user.id:
+            return True
+        if emergency.volunteer_offers.filter(volunteer_id=user.id, status=VolunteerOffer.Status.CONFIRMED).exists():
+            return True
+    if emergency.reporter_type == EmergencyRequest.REPORTER_GUEST and emergency.guest_tracking_token:
+        supplied = str(request.query_params.get('token', ''))
+        if supplied and secrets.compare_digest(supplied, emergency.guest_tracking_token):
+            return True
+    return False
+
+
+class EmergencyMediaListView(APIView):
+    """
+    GET /emergencies/<pk>/media/
+    Every photo attached to one report — just enough to build a thumbnail grid (id, content
+    type, size, when uploaded). Each photo's actual image comes from EmergencyMediaView
+    below, one at a time. Allowed for the same audience as every other media/call endpoint
+    on this report (see _media_access() above); a guest passes their tracking token as
+    ?token=... the same way GuestTrackEmergencyView already does for GET requests.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        emergency = get_object_or_404(EmergencyRequest, pk=pk)
+        if not _media_access(request, emergency):
+            # Same answer as "does not exist" so nobody learns which requests exist
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        items = emergency.media.all()
+        return Response([{
+            "id": str(m.id),
+            "content_type": m.content_type,
+            "size_bytes": m.size_bytes,
+            "uploaded_at": m.uploaded_at,
+        } for m in items])
+
+
+class EmergencyMediaView(APIView):
+    """
+    GET /emergencies/<pk>/media/<media_id>/
+    One attached photo. Mirrors accounts/views.py's AvatarView.get() exactly: redirect to a
+    short-lived signed URL when this project is on Cloudinary/S3, or stream the bytes
+    directly when it is still on local disk — see config/storage_backends.py's
+    private_storage() for why a view has to handle both.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk, media_id):
+        emergency = get_object_or_404(EmergencyRequest, pk=pk)
+        if not _media_access(request, emergency):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        media = get_object_or_404(EmergencyMedia, pk=media_id, emergency=emergency)
+
+        if not isinstance(media.image.storage, FileSystemStorage):
+            return redirect(media.image.url)
+        try:
+            response = FileResponse(media.image.open('rb'), content_type=media.content_type)
+        except FileNotFoundError:
+            raise Http404
+        response["Cache-Control"] = "private, no-cache"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 class AvailableEmergenciesView(APIView):
     """
     GET /emergencies/available/
     Every open (not yet assigned) emergency request, newest first — no filtering, per the
-    Week-2 volunteer-availability workflow: a volunteer browses everything that still needs help
+    volunteer-availability workflow: a volunteer browses everything that still needs help
     and decides for themselves which ones to offer on.
     """
     permission_classes = [IsVolunteer]
@@ -333,14 +388,10 @@ class VolunteerOfferCreateView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
         emergency = get_object_or_404(EmergencyRequest, pk=pk)
-        if emergency.status not in OPEN_STATUSES:
-            return Response({"detail": "This request is no longer available."}, status=status.HTTP_400_BAD_REQUEST)
-        if VolunteerOffer.objects.filter(
-            emergency=emergency, volunteer=volunteer, status__in=[VolunteerOffer.Status.PENDING, VolunteerOffer.Status.CONFIRMED]
-        ).exists():
-            return Response({"detail": "You have already offered to help with this request."}, status=status.HTTP_400_BAD_REQUEST)
-
-        offer = VolunteerOffer.objects.create(emergency=emergency, volunteer=volunteer)
+        try:
+            offer = services.create_volunteer_offer(emergency, volunteer)
+        except services.ServiceError as exc:
+            return Response(exc.body, status=exc.status_code)
         return Response(VolunteerOfferSerializer(offer).data, status=status.HTTP_201_CREATED)
 
 
@@ -422,6 +473,9 @@ class CallRingCreateView(APIView):
             ring.save(update_fields=['mode'])
         else:
             ring = CallRing.objects.create(emergency=emergency, caller=request.user, mode=mode)
+            # Only for a genuinely NEW ring — a mode switch above is still the same call, so
+            # everyone already notified about it does not need a second, duplicate ping.
+            services.notify_incoming_call(ring, emergency)
         return Response({"id": str(ring.id), "mode": ring.mode}, status=status.HTTP_201_CREATED)
 
 

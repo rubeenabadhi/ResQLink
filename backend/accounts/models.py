@@ -1,15 +1,22 @@
 import uuid
 from django.contrib.auth.models import AbstractUser, BaseUserManager
-from django.conf import settings
-from django.core.files.storage import FileSystemStorage
 from django.db import models
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from config.storage_backends import private_storage
+
 
 def get_avatar_storage():
-    """Profile photos live OUTSIDE the public /media/ folder; they are only served to their owner."""
-    return FileSystemStorage(location=settings.BASE_DIR / 'private_media')
+    """Profile photos live OUTSIDE the public /media/ folder; they are only served to their owner.
+
+    This function's BODY now just calls the one shared config.storage_backends.private_storage()
+    (local disk, or S3 once AWS_* env vars are set — see that module). The function itself stays
+    here, under this exact name, because migrations/0006_profile_avatar.py already serialized the
+    dotted path accounts.models.get_avatar_storage — renaming or removing it would need a new
+    migration for a field that hasn't actually changed.
+    """
+    return private_storage()
 
 
 class UserRole(models.TextChoices):

@@ -4,13 +4,13 @@ from unittest import mock
 
 from django.core import mail
 from django.db import IntegrityError, transaction
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from emergencies.models import EmergencyRequest
 
-from .models import CustomUser, EmailOTP, UserRole
+from .models import CustomUser, EmailOTP
 from .tasks import send_otp_email_task
 from .utils import create_and_send_otp, create_otp, OTP_RESEND_COOLDOWN_SECONDS
 

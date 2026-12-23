@@ -9,3 +9,25 @@ pillow>=10.0.0
 celery>=5.4.0,<6.0
 redis>=5.0.0
 packaging>=23.0 #added packaging for celery 
+# Dev-only tools (linting/formatting). Not needed to run the app, only to check/format code.
+flake8>=7.0.0
+black>=24.0.0
+
+# Real-time (WebSockets): pushes chat/status updates to the browser instead of polling.
+# daphne must be listed in INSTALLED_APPS (see settings.py) for `runserver` to serve both
+# HTTP and WebSockets together in development — no separate process needed.
+daphne>=4.1.0,<5.0
+channels>=4.1.0,<5.0
+channels-redis>=4.2.0,<5.0
+
+# Private file storage on Amazon S3 (emergency photos, profile avatars) — only used once
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_STORAGE_BUCKET_NAME are set in the
+# environment (see config/storage_backends.py); with none of those set, the project keeps
+# using local disk and this package simply sits unused.
+django-storages[s3]>=1.14,<2.0
+
+# Private file storage on Cloudinary (emergency photos, profile avatars) — only used once
+# CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET are set in the
+# environment (see config/storage_backends.py). Just the base SDK — no extra Django
+# integration package needed, since CloudinaryPrivateStorage there is written by hand.
+cloudinary>=1.40,<2.0

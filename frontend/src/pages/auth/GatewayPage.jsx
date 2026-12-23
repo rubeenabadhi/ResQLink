@@ -1,6 +1,6 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { User, ShieldAlert, ArrowRight, Radio, MapPin, Users, HeartHandshake, FileText, ChevronRight } from 'lucide-react';
+import { User, ShieldAlert, Radio, MapPin, Users, HeartHandshake, FileText, ChevronRight } from 'lucide-react';
 
 export default function GatewayPage() {
   const { navigateTo } = useAuth();

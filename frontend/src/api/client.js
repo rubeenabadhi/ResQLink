@@ -7,7 +7,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api
     const old = localStorage.getItem(`resqnet_${k}`);
     if (old !== null && localStorage.getItem(`resqlink_${k}`) === null) localStorage.setItem(`resqlink_${k}`, old);
     localStorage.removeItem(`resqnet_${k}`);
-  } catch (e) { /* storage unavailable: nothing to migrate */ }
+  } catch { /* storage unavailable: nothing to migrate */ }
 });
 
 export const getAuthToken = () => localStorage.getItem('resqlink_access_token');
@@ -32,7 +32,7 @@ async function request(endpoint, options = {}) {
 
   const headers = {
     'Content-Type': 'application/json',
-    ...(options.headers || {})
+    ...options.headers
   };
 
   // multipart uploads: the browser must set the Content-Type (with its boundary) itself
@@ -98,7 +98,7 @@ export const api = {
   adminDashboard: (range = 'daily') => request(`/accounts/admin/dashboard/?range=${range}`),
   // params: { q, role, status, ordering, page, page_size }; empty values are dropped from the URL
   adminUsers: (params = {}) => {
-    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null));
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined));
     return request(`/accounts/admin/users/?${query}`);
   },
   adminUser: (id) => request(`/accounts/admin/users/${id}/`),
@@ -160,25 +160,25 @@ export const api = {
   // Admin side of the same workflow
   // params may include { status, needs_attention } as query filters
   adminEmergencies: (params = {}) => {
-    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)).toString();
     return request(`/emergencies/admin/emergencies/${qs ? `?${qs}` : ''}`);
   },
   adminEmergencyDetail: (id) => request(`/emergencies/admin/emergencies/${id}/`),
   adminEmergencyOffers: (id) => request(`/emergencies/admin/${id}/offers/`),
   // Response team: Admin adds more volunteers to one request
   adminAvailableVolunteers: (id, params = {}) => {
-    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)).toString();
     return request(`/emergencies/admin/${id}/available-volunteers/${qs ? `?${qs}` : ''}`);
   },
   adminAddTeamMember: (id, payload) => request(`/emergencies/admin/${id}/team/`, { method: 'POST', body: JSON.stringify(payload) }),
   adminRemoveTeamMember: (offerId) => request(`/emergencies/admin/offers/${offerId}/remove/`, { method: 'POST' }),
   adminAssignments: (params = {}) => {
-    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)).toString();
     return request(`/emergencies/admin/assignments/${qs ? `?${qs}` : ''}`);
   },
   // Admin "Complaints & Feedback": params may include { rating: '1'..'5' | 'LOW', q }
   adminFeedback: (params = {}) => {
-    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)).toString();
     return request(`/emergencies/admin/feedback/${qs ? `?${qs}` : ''}`);
   },
   adminLiveMonitoring: () => request('/emergencies/admin/monitoring/'),

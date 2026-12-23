@@ -1,6 +1,6 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
-import { PhoneCall, Radio, CheckCircle2 } from 'lucide-react';
+import { PhoneCall, Radio } from 'lucide-react';
 
 export default function Footer() {
   const { navigateTo } = useAuth();

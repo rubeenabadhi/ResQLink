@@ -13,13 +13,13 @@ export default function usePersistedState(key, initial) {
     try {
       const saved = sessionStorage.getItem(storageKey);
       if (saved !== null) return JSON.parse(saved);
-    } catch (e) { /* storage blocked: fall back to the default */ }
+    } catch { /* storage blocked: fall back to the default */ }
     return typeof initial === 'function' ? initial() : initial;
   });
 
   // Save every change
   useEffect(() => {
-    try { sessionStorage.setItem(storageKey, JSON.stringify(value)); } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* ignore */ }
   }, [storageKey, value]);
 
   return [value, setValue];
@@ -29,5 +29,5 @@ export default function usePersistedState(key, initial) {
 export function clearSavedFilters() {
   try {
     Object.keys(sessionStorage).filter((k) => k.startsWith(FILTER_STORAGE_PREFIX)).forEach((k) => sessionStorage.removeItem(k));
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
 }

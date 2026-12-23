@@ -2,10 +2,16 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MessageSquare, Send, X, Lock } from 'lucide-react';
 import { api } from '../api/client';
+import useEmergencySocket from '../hooks/useEmergencySocket';
 
-// How often we look for new messages (milliseconds): fast while the chat is open, slow while it is closed
-const OPEN_MS = 4000;
-const CLOSED_MS = 15000;
+// New messages normally arrive instantly over the WebSocket (see useEmergencySocket below),
+// which just tells us "something changed, go fetch" — it never carries the message body
+// itself, so a chat thread the server would not let us read still never reaches this tab.
+// These intervals are now only a slow safety net for whenever the socket is not connected
+// (first load, a dropped connection still reconnecting, an older browser/proxy blocking
+// WebSockets): much slower than before, since they rarely do the real work anymore.
+const OPEN_MS = 20000;
+const CLOSED_MS = 60000;
 
 const ROLE_LABEL = { CITIZEN: 'Reporter', VOLUNTEER: 'Volunteer', ADMIN: 'Coordinator' };
 const TAB_LABEL = { REPORTER: 'Reporter', TEAM: 'Team' };   // short tab names
@@ -55,7 +61,7 @@ export default function ChatPopup({ emergencyId, title = 'Request chat', openKey
           return { ...cur, [res.channel]: [...old, ...res.results.filter((m) => !known.has(m.id))] };
         });
       }
-    } catch (e) { /* network hiccup: try again on the next tick */ }
+    } catch { /* network hiccup: try again on the next tick */ }
   }, [emergencyId]);
 
   useEffect(() => {
@@ -63,6 +69,12 @@ export default function ChatPopup({ emergencyId, title = 'Request chat', openKey
     const timer = setInterval(poll, open ? OPEN_MS : CLOSED_MS);
     return () => clearInterval(timer);
   }, [poll, open, active]);
+
+  // Live push: the instant someone posts in this emergency's chat, re-fetch right away
+  // instead of waiting for the slow poll above. `evt.data.channel` tells us which thread
+  // changed; we always just re-poll (it is cheap, and 'poll' already only fetches what
+  // this user is allowed to see), so there is no separate logic to keep in sync here.
+  useEmergencySocket(emergencyId, (evt) => { if (evt.kind === 'chat') poll(); }, true);
 
   // A page button asked us to open
   useEffect(() => { if (openKey > 0) setOpen(true); }, [openKey]);

@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import { EmptyState, LoadingBlock, ErrorBlock, Segmented } from '../../components/admin/AdminParts.jsx';
 import { PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip, fmtDateTime } from '../../components/RequestParts.jsx';
-import { MapPin, ChevronRight, CheckCircle2, Hourglass, ClipboardList, Search, History } from 'lucide-react';
+import { MapPin, ChevronRight, Hourglass, ClipboardList, Search, History } from 'lucide-react';
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, boxShadow: 'var(--shadow-sm)' };
 const CLOSED = ['RESOLVED', 'CANCELLED'];

@@ -196,7 +196,7 @@ function PinMap({ lat, lng }) {
 
 // Address, landmark and map. The map shows only when the report has a saved pin.
 export function LocationPanel({ address, landmark, latitude, longitude }) {
-  const hasPin = latitude != null && longitude != null && !Number.isNaN(Number(latitude));
+  const hasPin = latitude !== null && longitude !== null && !Number.isNaN(Number(latitude));
   return (
     <Panel title="Incident Location">
       <div className="rq-fields" style={{ marginBottom: hasPin ? 14 : 0 }}>

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import { AlertBanner } from '../../components/UI';
-import { CheckCircle2, ArrowRight, RotateCw, Mail } from 'lucide-react';
+import { CheckCircle2, RotateCw, Mail } from 'lucide-react';
 
 // OTP is valid for 10 minutes on the server (accounts/utils.py). The resend button waits 60 seconds.
 const OTP_VALID_SECONDS = 600;

@@ -1,6 +1,6 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { ShieldCheck, Heart, Users, ArrowRight } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 
 export default function SuccessPage() {
   const { navigateTo, user } = useAuth();

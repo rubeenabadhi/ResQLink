@@ -5,8 +5,6 @@ module, mirroring accounts/admin_api.py, rather than growing views.py further.
 """
 from datetime import timedelta
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.db.models import Avg, Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -16,12 +14,17 @@ from rest_framework.views import APIView
 
 from accounts.models import UserRole
 from accounts.permissions import IsAdminRole
+from . import services
 from .models import CallRing, EmergencyFeedback, EmergencyRequest, EmergencyStatus, EmergencyStatusUpdate, IncidentCategory, VolunteerOffer
 from .serializers import AdminOfferSerializer, EmergencyListSerializer, EmergencyDetailSerializer
 
 # Statuses where "does this have a volunteer waiting on a decision" is actually relevant —
 # used to power the ?needs_attention=true filter on the list view.
 PENDING_OFFER_STATUSES = [EmergencyStatus.REPORTED, EmergencyStatus.VERIFIED, EmergencyStatus.ACKNOWLEDGED]
+# Same list views.py calls OPEN_STATUSES and services.py defines once — one definition, two names,
+# so the read-only queries below don't need to change.
+LIVE_STATUSES = services.LIVE_STATUSES
+MAX_TEAM_SIZE = services.MAX_TEAM_SIZE
 
 
 class AdminEmergencyListView(APIView):
@@ -95,36 +98,10 @@ class AdminConfirmOfferView(APIView):
 
     def post(self, request, offer_id):
         offer = get_object_or_404(VolunteerOffer, pk=offer_id)
-        if offer.status != VolunteerOffer.Status.PENDING:
-            return Response({"detail": "This offer has already been decided."}, status=status.HTTP_400_BAD_REQUEST)
-
-        emergency = offer.emergency
-        if emergency.status not in (EmergencyStatus.REPORTED, EmergencyStatus.VERIFIED, EmergencyStatus.ACKNOWLEDGED, EmergencyStatus.ASSIGNED):
-            return Response({"detail": "This request can no longer accept an assignment."}, status=status.HTTP_400_BAD_REQUEST)
-
-        now = timezone.now()
-        with transaction.atomic():
-            offer.status = VolunteerOffer.Status.CONFIRMED
-            offer.decided_by = request.user
-            offer.decided_at = now
-            # The volunteer confirmed first becomes the team lead
-            offer.is_lead = True
-            offer.team_role = offer.team_role or 'Team Lead'
-            offer.save(update_fields=['status', 'decided_by', 'decided_at', 'is_lead', 'team_role'])
-
-            VolunteerOffer.objects.filter(
-                emergency=emergency, status=VolunteerOffer.Status.PENDING
-            ).exclude(pk=offer.pk).update(status=VolunteerOffer.Status.DECLINED, decided_by=request.user, decided_at=now)
-
-            if emergency.status != EmergencyStatus.ASSIGNED:
-                emergency.status = EmergencyStatus.ASSIGNED
-                emergency.save(update_fields=['status', 'updated_at'])
-                EmergencyStatusUpdate.objects.create(
-                    emergency=emergency, status=EmergencyStatus.ASSIGNED,
-                    notes=f"Assigned to volunteer {offer.volunteer.get_full_name() or offer.volunteer.username}.",
-                    updated_by=request.user,
-                )
-
+        try:
+            offer = services.confirm_volunteer_offer(offer, decided_by=request.user)
+        except services.ServiceError as exc:
+            return Response(exc.body, status=exc.status_code)
         return Response(AdminOfferSerializer(offer).data, status=status.HTTP_200_OK)
 
 
@@ -135,23 +112,16 @@ class AdminDeclineOfferView(APIView):
 
     def post(self, request, offer_id):
         offer = get_object_or_404(VolunteerOffer, pk=offer_id)
-        if offer.status != VolunteerOffer.Status.PENDING:
-            return Response({"detail": "This offer has already been decided."}, status=status.HTTP_400_BAD_REQUEST)
-
-        offer.status = VolunteerOffer.Status.DECLINED
-        offer.decided_by = request.user
-        offer.decided_at = timezone.now()
-        offer.save(update_fields=['status', 'decided_by', 'decided_at'])
+        try:
+            offer = services.decline_volunteer_offer(offer, decided_by=request.user)
+        except services.ServiceError as exc:
+            return Response(exc.body, status=exc.status_code)
         return Response(AdminOfferSerializer(offer).data, status=status.HTTP_200_OK)
 
 
 # ----------------------------------------------------------------------------
 # Response team: the Admin adds more volunteers when one person cannot handle a request alone
 # ----------------------------------------------------------------------------
-LIVE_STATUSES = [EmergencyStatus.ASSIGNED, EmergencyStatus.IN_PROGRESS]
-MAX_TEAM_SIZE = 10
-
-
 class AdminAvailableVolunteersView(APIView):
     """
     GET /emergencies/admin/<pk>/available-volunteers/?q=&skill=
@@ -203,42 +173,15 @@ class AdminAddTeamMemberView(APIView):
 
     def post(self, request, pk):
         emergency = get_object_or_404(EmergencyRequest, pk=pk)
-        if emergency.status not in LIVE_STATUSES:
-            return Response({"detail": "Team members can be added once a lead volunteer is assigned."}, status=status.HTTP_400_BAD_REQUEST)
-        if VolunteerOffer.objects.filter(emergency=emergency, status=VolunteerOffer.Status.CONFIRMED).count() >= MAX_TEAM_SIZE:
-            return Response({"detail": f"A response team can have at most {MAX_TEAM_SIZE} volunteers."}, status=status.HTTP_400_BAD_REQUEST)
-
-        User = get_user_model()
-        try:
-            volunteer = User.objects.filter(
-                pk=request.data.get('volunteer_id'), role=UserRole.VOLUNTEER, is_verified=True, is_active=True
-            ).first()
-        except (ValueError, TypeError, DjangoValidationError):
-            volunteer = None
+        volunteer = services.find_volunteer_for_team(request.data.get('volunteer_id'))
         if not volunteer:
             return Response({"detail": "Choose a verified, active volunteer."}, status=status.HTTP_400_BAD_REQUEST)
-
-        team_role = str(request.data.get('team_role') or '').strip()[:80] or 'Team Member'
-        now = timezone.now()
-        name = volunteer.get_full_name() or volunteer.username
-
-        with transaction.atomic():
-            offer = VolunteerOffer.objects.filter(emergency=emergency, volunteer=volunteer, status__in=[VolunteerOffer.Status.PENDING, VolunteerOffer.Status.CONFIRMED]).first()
-            if offer and offer.status == VolunteerOffer.Status.CONFIRMED:
-                return Response({"detail": f"{name} is already on this team."}, status=status.HTTP_400_BAD_REQUEST)
-            if offer:
-                offer.status = VolunteerOffer.Status.CONFIRMED
-            else:
-                offer = VolunteerOffer(emergency=emergency, volunteer=volunteer, status=VolunteerOffer.Status.CONFIRMED, added_by_admin=True)
-            offer.team_role = team_role
-            offer.decided_by = request.user
-            offer.decided_at = now
-            offer.save()
-            EmergencyStatusUpdate.objects.create(
-                emergency=emergency, status=emergency.status,
-                notes=f"{name} was added to the response team as {team_role}.",
-                updated_by=request.user,
+        try:
+            offer = services.add_team_member(
+                emergency, volunteer, request.data.get('team_role'), decided_by=request.user
             )
+        except services.ServiceError as exc:
+            return Response(exc.body, status=exc.status_code)
         return Response(AdminOfferSerializer(offer).data, status=status.HTTP_201_CREATED)
 
 
@@ -248,22 +191,10 @@ class AdminRemoveTeamMemberView(APIView):
 
     def post(self, request, offer_id):
         offer = get_object_or_404(VolunteerOffer.objects.select_related('emergency', 'volunteer'), pk=offer_id)
-        if offer.status != VolunteerOffer.Status.CONFIRMED:
-            return Response({"detail": "This volunteer is not on the team."}, status=status.HTTP_400_BAD_REQUEST)
-        if offer.is_lead:
-            return Response({"detail": "The team lead cannot be removed. Add another volunteer to the team first."}, status=status.HTTP_400_BAD_REQUEST)
-
-        name = offer.volunteer.get_full_name() or offer.volunteer.username
-        with transaction.atomic():
-            offer.status = VolunteerOffer.Status.DECLINED
-            offer.decided_by = request.user
-            offer.decided_at = timezone.now()
-            offer.save(update_fields=['status', 'decided_by', 'decided_at'])
-            EmergencyStatusUpdate.objects.create(
-                emergency=offer.emergency, status=offer.emergency.status,
-                notes=f"{name} was removed from the response team.",
-                updated_by=request.user,
-            )
+        try:
+            offer = services.remove_team_member(offer, decided_by=request.user)
+        except services.ServiceError as exc:
+            return Response(exc.body, status=exc.status_code)
         return Response(AdminOfferSerializer(offer).data, status=status.HTTP_200_OK)
 
 

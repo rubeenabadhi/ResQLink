@@ -2,8 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Phone, Video, PhoneOff, Volume2, VolumeX } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
+import useUserNotificationSocket from '../hooks/useUserNotificationSocket';
 
-const POLL_MS = 2000;
+// The WebSocket below (see useUserNotificationSocket.js) is what actually makes a ring show
+// up instantly now — this interval only exists as the slow, "just in case the socket is
+// down" safety net, so it can stay long without anyone waiting on it.
+const POLL_MS = 25000;
 const RING_REPEAT_MS = 2500;
 
 function ensureAudioCtx(ctxRef) {
@@ -42,6 +46,7 @@ export default function IncomingCallBanner() {
   const [muted, setMuted] = useState(false);
   const audioRef = useRef(null);
   const baseTitle = useRef(document.title);
+  const pollRef = useRef(() => {});
 
   const loggedIn = !!user;
   const onCallPage = currentPage === 'call';
@@ -58,10 +63,11 @@ export default function IncomingCallBanner() {
   }, [loggedIn]);
 
   useEffect(() => {
-    if (!loggedIn || onCallPage) { setCalls([]); setMuted(false); return undefined; }
+    if (!loggedIn || onCallPage) { setCalls([]); setMuted(false); pollRef.current = () => {}; return undefined; }
     let stopped = false;
 
     const poll = async () => {
+      if (document.hidden) return;
       try {
         const list = await api.getIncomingCalls();
         if (stopped) return;
@@ -69,11 +75,29 @@ export default function IncomingCallBanner() {
         if (list.length === 0) setMuted(false);
       } catch { /* retry on next tick */ }
     };
+    pollRef.current = poll;   // exposed so the WebSocket handler below can trigger an immediate re-fetch
+
+    const onVisibility = () => {
+      if (!document.hidden) poll();
+    };
 
     poll();
     const timer = setInterval(poll, POLL_MS);
-    return () => { stopped = true; clearInterval(timer); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [loggedIn, onCallPage]);
+
+  // The instant a call starts ringing for us, re-fetch right away instead of waiting for the
+  // next slow POLL_MS tick (see useUserNotificationSocket.js's docstring — the poll above
+  // stays running regardless, purely as a fallback for whenever this socket is down).
+  useUserNotificationSocket(
+    (msg) => { if (msg && msg.kind === 'incoming_call') pollRef.current(); },
+    loggedIn && !onCallPage,
+  );
 
   useEffect(() => {
     if (calls.length === 0 || muted) return undefined;

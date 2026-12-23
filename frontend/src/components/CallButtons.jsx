@@ -23,7 +23,7 @@ export function callButtonStyle(mode, enabled) {
 // If ringing fails the call still opens, the person can wait in the room.
 export async function ringAndOpenCall(navigateTo, { emergencyId, mode, back, backParams }) {
   let ringId = null;
-  try { ringId = (await api.ringCall(emergencyId, mode)).id; } catch (e) { /* call still opens */ }
+  try { ringId = (await api.ringCall(emergencyId, mode)).id; } catch { /* call still opens */ }
   navigateTo('call', { id: emergencyId, mode, back, backParams, ringId });
 }
 

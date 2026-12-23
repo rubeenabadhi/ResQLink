@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import usePersistedState from '../../hooks/usePersistedState.js';
-import { Search, Users, UserCheck, ShieldOff, ShieldCheck, FilterX, Info } from 'lucide-react';
+import { Search, Users, UserCheck, ShieldOff, ShieldCheck, FilterX } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';

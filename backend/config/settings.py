@@ -19,6 +19,12 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get('ALLOWED_HOSTS', '*').s
 
 # Application definition
 INSTALLED_APPS = [
+    # 'daphne' MUST be the very first app. Its presence is what makes Django's own
+    # `runserver` command serve WebSockets as well as normal HTTP in development —
+    # without it, `channels` alone only works behind a separate ASGI server, and
+    # `manage.py runserver` would silently keep ignoring every ws:// connection.
+    'daphne',
+
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -27,12 +33,35 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 
     # Third-party apps
+    'channels',
     'rest_framework',
 
     # Local apps
     'accounts.apps.AccountsConfig',
     'emergencies.apps.EmergenciesConfig',
 ]
+
+# ---------------------------------------------------------------------------
+# Channels (WebSockets)
+# ---------------------------------------------------------------------------
+# This tells Django "the real entry point is config/asgi.py", so daphne/runserver
+# route plain HTTP to Django as usual AND ws:// connections to our consumers.
+ASGI_APPLICATION = 'config.asgi.application'
+
+# The "channel layer" is how one process (e.g. the request that just confirmed a
+# volunteer offer) can tell another process (someone's open websocket connection)
+# "send this out" — they are not the same Python process, so this needs a shared
+# message bus. We reuse the same Redis instance Celery already uses; if Redis is
+# down, broadcasts are simply skipped (see emergencies/realtime.py) rather than
+# breaking the HTTP request that triggered them.
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels_redis.core.RedisChannelLayer',
+        'CONFIG': {
+            'hosts': [os.environ.get('CELERY_BROKER_URL', 'redis://redis:6379/0')],
+        },
+    },
+}
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -170,4 +199,95 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# ---------------------------------------------------------------------------
+# Private file storage (emergency photos, profile avatars) — see
+# config/storage_backends.py for the actual decision logic. Left blank
+# (the default), all these env vars keep the project on local disk exactly
+# as before. Set the three CLOUDINARY_* ones (only where you actually have a
+# Cloudinary account — never committed to git) to switch private uploads to
+# Cloudinary; the three AWS_* ones do the same for S3, for whenever that
+# account is ready. If both sets happen to be set, Cloudinary wins.
+# ---------------------------------------------------------------------------
+CLOUDINARY_CLOUD_NAME = os.environ.get('CLOUDINARY_CLOUD_NAME', '')
+CLOUDINARY_API_KEY = os.environ.get('CLOUDINARY_API_KEY', '')
+CLOUDINARY_API_SECRET = os.environ.get('CLOUDINARY_API_SECRET', '')
+
+AWS_ACCESS_KEY_ID = os.environ.get('AWS_ACCESS_KEY_ID', '')
+AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY', '')
+AWS_STORAGE_BUCKET_NAME = os.environ.get('AWS_STORAGE_BUCKET_NAME', '')
+AWS_S3_REGION_NAME = os.environ.get('AWS_S3_REGION_NAME', 'ap-south-1')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+# Without this, Django only prints uncaught exceptions to the console and
+# throws away everything else (warnings, our own debug lines, Celery task
+# failures that we catch and log ourselves). This gives us:
+#   - console output always (so `docker compose logs backend` still works)
+#   - a rotating file under logs/ so history survives container restarts
+#   - our own app code (accounts, emergencies) logged at INFO so we can see
+#     OTP sends, AI-assist fallbacks, offer confirmations etc. without DEBUG
+#     being on in production
+LOGS_DIR = BASE_DIR / 'logs'
+LOGS_DIR.mkdir(exist_ok=True)
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'verbose': {
+            'format': '{asctime} {levelname} {name} - {message}',
+            'style': '{',
+        },
+        'simple': {
+            'format': '{levelname} {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'level': 'INFO',
+            'class': 'logging.StreamHandler',
+            'formatter': 'simple',
+        },
+        'file': {
+            'level': 'INFO',
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': LOGS_DIR / 'resqlink.log',
+            'maxBytes': 5 * 1024 * 1024,   # 5 MB per file
+            'backupCount': 3,               # keep 3 old files, then overwrite the oldest
+            'formatter': 'verbose',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': 'WARNING',
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console', 'file'],
+            'level': os.environ.get('DJANGO_LOG_LEVEL', 'INFO'),
+            'propagate': False,
+        },
+        'django.request': {
+            # Every 500 error Django would otherwise only show in DEBUG mode
+            'handlers': ['console', 'file'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        # Our own apps: use `logging.getLogger(__name__)` inside any accounts/
+        # or emergencies/ module and these settings apply automatically.
+        'accounts': {
+            'handlers': ['console', 'file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'emergencies': {
+            'handlers': ['console', 'file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}

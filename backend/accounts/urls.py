@@ -24,6 +24,7 @@ from .admin_api import (
     AdminDashboardView,
     AdminUserListView,
     AdminUserDetailView,
+    AdminUserAssignmentsView,
     AdminBlockUserView,
     AdminUnblockUserView,
 )
@@ -60,6 +61,7 @@ urlpatterns = [
     path("admin/dashboard/", AdminDashboardView.as_view(), name="admin-dashboard"),
     path("admin/users/", AdminUserListView.as_view(), name="admin-users"),
     path("admin/users/<uuid:pk>/", AdminUserDetailView.as_view(), name="admin-user-detail"),
+    path("admin/users/<uuid:pk>/assignments/", AdminUserAssignmentsView.as_view(), name="admin-user-assignments"),
     path("admin/users/<uuid:pk>/block/", AdminBlockUserView.as_view(), name="admin-user-block"),
     path("admin/users/<uuid:pk>/unblock/", AdminUnblockUserView.as_view(), name="admin-user-unblock"),
 ]

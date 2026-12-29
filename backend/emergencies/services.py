@@ -40,6 +40,7 @@ from django.utils import timezone
 from accounts.models import UserRole
 from accounts.validators import clean_phone
 from .models import EmergencyFeedback, EmergencyMedia, EmergencyStatus, EmergencyStatusUpdate, VolunteerOffer
+from . import notifications
 from .realtime import broadcast_user_event
 
 CLOSED = (EmergencyStatus.RESOLVED, EmergencyStatus.CANCELLED)
@@ -94,7 +95,9 @@ def create_volunteer_offer(emergency, volunteer):
         status__in=[VolunteerOffer.Status.PENDING, VolunteerOffer.Status.CONFIRMED],
     ).exists():
         raise ServiceError('You have already offered to help with this request.')
-    return VolunteerOffer.objects.create(emergency=emergency, volunteer=volunteer)
+    offer = VolunteerOffer.objects.create(emergency=emergency, volunteer=volunteer)
+    notifications.notify_volunteer_offer(offer)
+    return offer
 
 
 def confirm_volunteer_offer(offer, decided_by):
@@ -117,6 +120,11 @@ def confirm_volunteer_offer(offer, decided_by):
         offer.team_role = offer.team_role or 'Team Lead'
         offer.save(update_fields=['status', 'decided_by', 'decided_at', 'is_lead', 'team_role'])
 
+        declined_ids = list(
+            VolunteerOffer.objects.filter(
+                emergency=emergency, status=VolunteerOffer.Status.PENDING
+            ).exclude(pk=offer.pk).values_list('volunteer_id', flat=True)
+        )
         VolunteerOffer.objects.filter(
             emergency=emergency, status=VolunteerOffer.Status.PENDING
         ).exclude(pk=offer.pk).update(status=VolunteerOffer.Status.DECLINED, decided_by=decided_by, decided_at=now)
@@ -126,6 +134,7 @@ def confirm_volunteer_offer(offer, decided_by):
             emergency.save(update_fields=['status', 'updated_at'])
             _log(emergency, EmergencyStatus.ASSIGNED,
                  f"Assigned to volunteer {_name(offer.volunteer)}.", decided_by)
+    notifications.notify_offer_confirmed(offer, declined_ids)
     return offer
 
 
@@ -137,6 +146,7 @@ def decline_volunteer_offer(offer, decided_by):
     offer.decided_by = decided_by
     offer.decided_at = timezone.now()
     offer.save(update_fields=['status', 'decided_by', 'decided_at'])
+    notifications.notify_offer_declined(offer)
     return offer
 
 
@@ -168,6 +178,7 @@ def add_team_member(emergency, volunteer, team_role, decided_by):
         offer.decided_at = now
         offer.save()
         _log(emergency, emergency.status, f"{name} was added to the response team as {team_role}.", decided_by)
+    notifications.notify_team_changed(emergency, volunteer, 'added', team_role)
     return offer
 
 
@@ -185,6 +196,7 @@ def remove_team_member(offer, decided_by):
         offer.decided_at = timezone.now()
         offer.save(update_fields=['status', 'decided_by', 'decided_at'])
         _log(offer.emergency, offer.emergency.status, f"{name} was removed from the response team.", decided_by)
+    notifications.notify_team_changed(offer.emergency, offer.volunteer, 'removed')
     return offer
 
 
@@ -222,6 +234,7 @@ def notify_incoming_call(ring, emergency):
 
     for user_id in recipient_ids:
         broadcast_user_event(user_id, 'incoming_call', {'ring_id': str(ring.id)})
+    notifications.notify_incoming_call_record(ring, emergency, recipient_ids)
 
 
 def find_volunteer_for_team(volunteer_id):
@@ -265,6 +278,7 @@ def report_volunteer_progress(emergency, volunteer, action, notes):
                  f"{who} marked the task completed. Awaiting coordinator sign-off.{suffix}", volunteer)
         else:
             raise ServiceError('action must be on_the_way, arrived or completed.')
+    notifications.notify_volunteer_progress(emergency, volunteer, action, notes)
     return emergency
 
 
@@ -298,6 +312,7 @@ def set_admin_status(emergency, target, notes, decided_by):
             VolunteerOffer.objects.filter(emergency=emergency, status=VolunteerOffer.Status.PENDING).update(
                 status=VolunteerOffer.Status.DECLINED, decided_by=decided_by, decided_at=timezone.now())
         _log(emergency, target, f"{_ADMIN_STATUS_DEFAULT_NOTE[target]} {notes}".strip(), decided_by)
+    notifications.notify_admin_status_change(emergency, target, notes, decided_by)
     return emergency
 
 
@@ -374,6 +389,7 @@ def cancel_emergency(emergency, reason, cancelled_by=None):
         VolunteerOffer.objects.filter(emergency=emergency, status=VolunteerOffer.Status.PENDING).update(
             status=VolunteerOffer.Status.DECLINED, decided_at=timezone.now())
         _log(emergency, EmergencyStatus.CANCELLED, f"Cancelled by the reporter. Reason: {reason}", cancelled_by)
+    notifications.notify_emergency_cancelled_by_reporter(emergency, reason, cancelled_by)
     return emergency
 
 
@@ -410,16 +426,27 @@ def submit_feedback(emergency, reporter, rating, response_helpful, responders_co
 
 
 # --------------------------------------------------------------------------- media
-def attach_media(emergency, files):
-    """Validates (real image, size, format) and saves up to MAX_PHOTOS photos. Looks at the
-    actual file bytes via Pillow, never the filename or the browser-supplied content type."""
+def attach_media(emergency, files, is_public=False, uploaded_by=None):
+    """Validates (real image, size, format) and saves up to MAX_PHOTOS photos PER GROUP:
+    citizens/guests may attach up to 3 photos, and volunteers may independently attach up to 3 photos.
+    Looks at the actual file bytes via Pillow, never the filename or browser-supplied content type.
+    Only volunteer uploads may have is_public=True (enforced in EmergencyMediaUploadView)."""
     from PIL import Image  # imported here, not at module load, so this module has no hard
                             # dependency on Pillow for code paths that never touch photos
 
     if not files:
         raise ServiceError('No photos received.')
-    if emergency.media.count() + len(files) > MAX_PHOTOS:
-        raise ServiceError(f"You can attach at most {MAX_PHOTOS} photos.")
+
+    is_volunteer = bool(uploaded_by and getattr(uploaded_by, 'role', None) == UserRole.VOLUNTEER)
+    if is_volunteer:
+        existing_count = emergency.media.filter(uploaded_by__role=UserRole.VOLUNTEER).count()
+        group_label = 'Volunteers'
+    else:
+        existing_count = emergency.media.exclude(uploaded_by__role=UserRole.VOLUNTEER).count()
+        group_label = 'Reporter'
+
+    if existing_count + len(files) > MAX_PHOTOS:
+        raise ServiceError(f"{group_label} can attach at most {MAX_PHOTOS} photos ({existing_count}/{MAX_PHOTOS} already attached).")
 
     checked = []
     for f in files:
@@ -437,5 +464,12 @@ def attach_media(emergency, files):
         checked.append((f, ALLOWED_PHOTO_FORMATS[fmt]))
 
     for f, content_type in checked:
-        EmergencyMedia.objects.create(emergency=emergency, image=f, content_type=content_type, size_bytes=f.size)
+        EmergencyMedia.objects.create(
+            emergency=emergency,
+            uploaded_by=uploaded_by,
+            image=f,
+            content_type=content_type,
+            size_bytes=f.size,
+            is_public=is_public,
+        )
     return emergency.media.count()

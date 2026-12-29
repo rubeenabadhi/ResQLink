@@ -3,7 +3,7 @@ import useAutoRefresh from '../../hooks/useAutoRefresh.js';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import StatCard from '../../components/StatCard';
-import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION } from '../../utils/leaflet';
+import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION, TILE_OPTIONS } from '../../utils/leaflet';
 import {
   AlertTriangle, Phone, Plus, ListChecks, Activity, CheckCircle2, Hourglass, MapPin, Users,
   ClipboardList, Search, UserRound, FileText, ShieldCheck, BookOpen, PhoneCall, Loader2, ChevronRight, Inbox
@@ -55,7 +55,7 @@ function MiniMap({ lat, lng }) {
     loadLeaflet().then((L) => {
       if (dead || !ref.current) return;
       map = L.map(ref.current, { zoomControl: false, scrollWheelZoom: false, dragging: false, attributionControl: true }).setView([lat, lng], 15);
-      L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
+      L.tileLayer(TILE_URL, { ...TILE_OPTIONS, attribution: TILE_ATTRIBUTION }).addTo(map);
       L.marker([lat, lng], { icon: pinIcon(L) }).addTo(map);
     }).catch(() => {});
     return () => { dead = true; if (map) map.remove(); };

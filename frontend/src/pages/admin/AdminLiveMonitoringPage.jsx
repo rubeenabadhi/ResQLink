@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { withBack } from '../../utils/backTrail.js';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
 import { AdminCard, AdminStat, EmptyState, ErrorBlock, LoadingBlock, SeverityChip, StatusChip, num, timeAgo } from '../../components/admin/AdminParts.jsx';
-import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION } from '../../utils/leaflet.js';
+import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION, TILE_OPTIONS } from '../../utils/leaflet.js';
 
 const REFRESH_MS = 8000;   // how often the live board refreshes itself (milliseconds)
 const PIN_COLOR = { CRITICAL: '#dc2626', HIGH: '#ea580c', MEDIUM: '#d97706', LOW: '#0d9488' };
@@ -23,7 +23,7 @@ function LiveIncidentsMap({ incidents, onOpen }) {
     loadLeaflet().then((L) => {
       if (cancelled || !mapDiv.current || mapRef.current) return;
       const map = L.map(mapDiv.current, { zoomControl: true, scrollWheelZoom: false }).setView([20.59, 78.96], 5);
-      L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
+      L.tileLayer(TILE_URL, { ...TILE_OPTIONS, attribution: TILE_ATTRIBUTION }).addTo(map);
       layerRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
       setTimeout(() => map.invalidateSize(), 100);

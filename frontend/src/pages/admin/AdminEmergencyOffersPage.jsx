@@ -9,7 +9,7 @@ import CallButtons from '../../components/CallButtons.jsx';
 import ChatPopup from '../../components/ChatPopup.jsx';
 import ConfirmDialog from '../../components/ConfirmDialog.jsx';
 import { EmptyState, ErrorBlock, LoadingBlock, StatusChip, SeverityChip, Toast } from '../../components/admin/AdminParts.jsx';
-import { Panel, Field, LocationPanel, UpdatesList, RequestStyles, fmtDateTime } from '../../components/RequestParts.jsx';
+import { Panel, Field, LocationPanel, UpdatesList, RequestStyles, fmtDateTime, PhotosPanel } from '../../components/RequestParts.jsx';
 
 // Admin's second step after "View Offers" on the Emergency Management list: see every volunteer
 // who has offered to help with this one emergency, and confirm exactly one (which auto-declines
@@ -40,7 +40,7 @@ export default function AdminEmergencyOffersPage() {
   }, [id]);
   useEffect(() => load(), [load]);
   // Live: new offers, volunteer progress and the reporter's feedback show up without a reload (stops once closed)
-  useAutoRefresh(() => load(true), 6000, !emergency || !['RESOLVED', 'CANCELLED'].includes(emergency.status));
+  useAutoRefresh(() => load(true), 30000, !emergency || !['RESOLVED', 'CANCELLED'].includes(emergency.status));
 
   // Status actions the coordinator can take on the whole request
   const ACTIONS = {
@@ -111,6 +111,8 @@ export default function AdminEmergencyOffersPage() {
               </div>
               <div style={{ marginTop: 12, fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.6 }}>{emergency.description}</div>
             </Panel>
+
+            <PhotosPanel emergencyId={emergency.id} canManage />
 
             <LocationPanel address={emergency.address} landmark={emergency.landmark} latitude={emergency.latitude} longitude={emergency.longitude} />
 

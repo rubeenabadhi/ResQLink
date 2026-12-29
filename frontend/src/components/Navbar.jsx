@@ -1,8 +1,9 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
-import { LogOut, Bell } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import Avatar from './Avatar.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
+import NotificationBell from './NotificationBell.jsx';
 
 export default function Navbar() {
   const { user, logout, currentPage, navigateTo, homeFor } = useAuth();
@@ -66,6 +67,10 @@ export default function Navbar() {
               {item.label}
             </button>
           ))}
+          <button onClick={() => navigateTo('gallery')}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: currentPage === 'gallery' ? 700 : 500, color: currentPage === 'gallery' ? 'var(--red-text)' : 'var(--text-2)' }}>
+            Our Works
+          </button>
           <button onClick={() => navigateTo('home')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 500, color: 'var(--text-2)' }}>About</button>
           <button onClick={() => navigateTo('home')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 500, color: 'var(--text-2)' }}>How It Works</button>
           <button onClick={() => navigateTo('home')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 500, color: 'var(--text-2)' }}>Contact</button>
@@ -76,19 +81,7 @@ export default function Navbar() {
           {user ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <ThemeToggle />
-              {/* Notification bell: icon only for now (notifications come later) */}
-              <button
-                type="button"
-                title="Notifications"
-                aria-label="Notifications"
-                style={{
-                  position: 'relative', width: 36, height: 36, borderRadius: 8, border: '1px solid var(--border)',
-                  background: 'var(--surface-2)', color: 'var(--text-2)', cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center'
-                }}
-              >
-                <Bell size={17} />
-              </button>
+              <NotificationBell />
               <button
                 onClick={() => navigateTo('profile')}
                 title="My Profile"

@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { api } from '../../api/client.js';
 import {
   PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip, fmtDateTime, RequestStyles, Panel, Field,
-  buildSteps, HorizontalTimeline, LocationPanel, TeamPanel, UpdatesList,
+  buildSteps, HorizontalTimeline, LocationPanel, TeamPanel, UpdatesList, PhotosPanel,
 } from '../../components/RequestParts';
 import CallButtons from '../../components/CallButtons';
 import ChatPopup from '../../components/ChatPopup';
@@ -75,18 +75,10 @@ export default function GuestTrackPage({ trackingId: initTrackingId, guestToken:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Live refresh while the request is still open
-  useEffect(() => {
-    if (!result || FINISHED.includes(result.status)) return undefined;
-    const timer = setInterval(() => load(lookup.current.tid, lookup.current.token, true), REFRESH_MS);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result?.status, result?.tracking_id]);
-
   const steps = useMemo(() => (result ? buildSteps(result.status, result.status_history, result.created_at) : []), [result]);
   const live = result && !FINISHED.includes(result.status);
-  // Keep the page live: status, team and updates refresh on their own while the request is open
-  useAutoRefresh(() => { const l = lookup.current; if (l && l.tid) load(l.tid, l.token, true); }, 6000, !!live);
+  // Single background refresh (30s fallback while open; pauses automatically when tab is hidden)
+  useAutoRefresh(() => { const l = lookup.current; if (l && l.tid) load(l.tid, l.token, true); }, REFRESH_MS, !!live);
 
   return (
     <div className="rq-green" style={{ background: 'var(--bg)', minHeight: '70vh', padding: '28px 20px 60px' }}>
@@ -171,6 +163,14 @@ export default function GuestTrackPage({ trackingId: initTrackingId, guestToken:
 
             <div className="rq-grid">
               <div className="rq-col">
+                {result.id && (
+                  <PhotosPanel
+                    emergencyId={result.id}
+                    canUpload
+                    trackingId={result.tracking_id}
+                    guestToken={needsToken ? lookup.current.token : undefined}
+                  />
+                )}
                 <LocationPanel address={result.address} landmark={result.landmark} latitude={result.latitude} longitude={result.longitude} />
                 <Panel title="Recent Status Updates"><UpdatesList history={result.status_history} /></Panel>
               </div>

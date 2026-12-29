@@ -8,7 +8,7 @@ import ChatPopup from '../../components/ChatPopup.jsx';
 import ConfirmDialog from '../../components/ConfirmDialog.jsx';
 import { Toast } from '../../components/admin/AdminParts.jsx';
 import {
-  PAGE_MAX, RequestStyles, Panel, Field, LocationPanel, UpdatesList,
+  PAGE_MAX, RequestStyles, Panel, Field, LocationPanel, UpdatesList, PhotosPanel,
   STATUS_STYLE, SEVERITY_STYLE, chip, fmtDateTime,
 } from '../../components/RequestParts.jsx';
 import {
@@ -81,7 +81,7 @@ export default function AvailableRequestDetailPage() {
   // Once assigned, keep the page fresh so the coordinator's sign-off shows up without a reload
   useEffect(() => {
     if (myOffer?.status !== 'CONFIRMED' || !emergency || !LIVE.includes(emergency.status)) return undefined;
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 6000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(true); }, 30000);
     return () => clearInterval(timer);
   }, [myOffer?.status, emergency?.status, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -186,6 +186,8 @@ export default function AvailableRequestDetailPage() {
                 <div style={{ fontSize: 13, color: 'var(--text-3)' }}>No emergency services were requested by the reporter.</div>
               )}
             </Panel>
+
+            <PhotosPanel emergencyId={emergency.id} canManage={assignedToMe} canUpload={assignedToMe} canPublish={assignedToMe} trackingId={emergency.tracking_id} />
 
             <LocationPanel address={emergency.address} landmark={emergency.landmark} latitude={emergency.latitude} longitude={emergency.longitude} />
           </div>

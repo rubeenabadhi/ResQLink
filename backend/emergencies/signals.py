@@ -18,6 +18,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 from .models import EmergencyMessage, EmergencyStatusUpdate
+from .notifications import notify_chat_message
 from .realtime import broadcast_emergency_event
 
 
@@ -40,3 +41,4 @@ def _on_new_message(sender, instance, created, **kwargs):
         'channel': instance.channel,
         'message_id': str(instance.id),
     })
+    notify_chat_message(instance)

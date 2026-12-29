@@ -7,6 +7,7 @@ const AuthContext = createContext();
 // Page key -> clean URL path. This is what shows in the address bar (e.g. localhost:5173/login).
 const PAGE_PATHS = {
   'home': '/',
+  'gallery': '/our-works',
   'gateway': '/get-started',
   'login': '/login',
   'register-citizen': '/signup',
@@ -27,6 +28,7 @@ const PAGE_PATHS = {
   'request-feedback': '/request-feedback',
   'settings': '/settings',
   'call': '/call',
+  'notifications': '/notifications',
   // Admin panel
   'admin-login': '/admin/login',
   'admin-dashboard': '/admin',
@@ -38,6 +40,8 @@ const PAGE_PATHS = {
   'admin-assignment-details': '/admin/assignments/details',
   'admin-monitoring': '/admin/monitoring',
   'admin-feedback': '/admin/feedback',
+  'admin-our-works': '/admin/our-works',
+  'admin-notifications': '/admin/notifications',
   'admin-volunteers': '/admin/volunteers',
 };
 // Reverse lookup: URL path -> page key
@@ -46,11 +50,11 @@ const PATH_PAGES = Object.fromEntries(Object.entries(PAGE_PATHS).map(([page, pat
 // Pages that need a logged-in user
 const PROTECTED_PAGES = [
   'dashboard', 'volunteer-dashboard', 'volunteer-available', 'volunteer-available-details', 'volunteer-my-assignments',
-  'profile', 'my-requests', 'request-details', 'request-feedback', 'settings', 'call',
+  'profile', 'my-requests', 'request-details', 'request-feedback', 'settings', 'call', 'notifications',
 ];
 
 // Pages only an ADMIN may open (the server checks the role again on every API call)
-const ADMIN_PAGES = ['admin-dashboard', 'admin-users', 'admin-user-details', 'admin-emergencies', 'admin-emergency-offers', 'admin-assignments', 'admin-assignment-details', 'admin-monitoring', 'admin-feedback', 'admin-volunteers'];
+const ADMIN_PAGES = ['admin-dashboard', 'admin-users', 'admin-user-details', 'admin-emergencies', 'admin-emergency-offers', 'admin-assignments', 'admin-assignment-details', 'admin-monitoring', 'admin-feedback', 'admin-our-works', 'admin-notifications', 'admin-volunteers'];
 
 // Pages only a VOLUNTEER may open
 const VOLUNTEER_PAGES = ['volunteer-dashboard', 'volunteer-available', 'volunteer-available-details', 'volunteer-my-assignments'];

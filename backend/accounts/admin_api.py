@@ -371,6 +371,52 @@ class AdminUserListView(APIView):
             return default
 
 
+def _volunteer_assignments_page(user, names, status_filter="", page=1, page_size=5):
+    """
+    Every emergency `user` (a volunteer) has actually worked on — a CONFIRMED row in
+    volunteer_offers (a pending or declined offer never became real work, so it is left out).
+    Shared by AdminUserDetailView (first page, embedded so the User Details page needs no
+    second request for the common case) and AdminUserAssignmentsView (any later page, or a
+    status filter, asked for from that page's "Assignments" card once there are more to show).
+    status_filter: '' (all) | 'ACTIVE' (not yet resolved/cancelled) | 'COMPLETED' (resolved/cancelled).
+    """
+    from emergencies.models import VolunteerOffer
+
+    base = VolunteerOffer.objects.filter(
+        volunteer=user, status=VolunteerOffer.Status.CONFIRMED
+    ).select_related("emergency")
+
+    counts = {
+        "total": base.count(),
+        "active": base.exclude(emergency__status__in=ACTIVE_EMERGENCY_EXCLUDE).count(),
+        "completed": base.filter(emergency__status__in=ACTIVE_EMERGENCY_EXCLUDE).count(),
+    }
+
+    status_filter = (status_filter or "").upper()
+    if status_filter == "ACTIVE":
+        qs = base.exclude(emergency__status__in=ACTIVE_EMERGENCY_EXCLUDE)
+    elif status_filter == "COMPLETED":
+        qs = base.filter(emergency__status__in=ACTIVE_EMERGENCY_EXCLUDE)
+    else:
+        qs = base
+    qs = qs.order_by("-decided_at", "-created_at")
+
+    page_size = AdminUserListView._int(page_size, 5, 1, MAX_PAGE_SIZE)
+    count = qs.count()
+    pages = max(1, -(-count // page_size))
+    page = AdminUserListView._int(page, 1, 1, pages)
+    rows = qs[(page - 1) * page_size: page * page_size]
+
+    results = []
+    for offer in rows:
+        row = _recent_emergency_row(offer.emergency, names)
+        row["is_lead"] = offer.is_lead
+        row["confirmed_at"] = offer.decided_at
+        results.append(row)
+
+    return {"count": count, "page": page, "pages": pages, "page_size": page_size, "counts": counts, "results": results}
+
+
 class AdminUserDetailView(APIView):
     permission_classes = [IsAdminRole]
 
@@ -379,14 +425,44 @@ class AdminUserDetailView(APIView):
 
         user = get_object_or_404(User.objects.select_related("blocked_by"), pk=pk)
         names = dict(IncidentCategory.objects.values_list("code", "name"))
-        reports = EmergencyRequest.objects.filter(reporter=user)
         data = AdminUserDetailSerializer(user).data
-        data["reports"] = {
-            "count": reports.count(),
-            "active": reports.exclude(status__in=ACTIVE_EMERGENCY_EXCLUDE).count(),
-            "recent": [_recent_emergency_row(e, names) for e in reports.order_by("-created_at")[:5]],
-        }
+
+        if user.role == UserRole.VOLUNTEER:
+            # Assignments, not self-reported emergencies: those belong to citizens.
+            data["assignments"] = _volunteer_assignments_page(user, names)
+        else:
+            reports = EmergencyRequest.objects.filter(reporter=user)
+            data["reports"] = {
+                "count": reports.count(),
+                "active": reports.exclude(status__in=ACTIVE_EMERGENCY_EXCLUDE).count(),
+                "recent": [_recent_emergency_row(e, names) for e in reports.order_by("-created_at")[:5]],
+            }
         return Response(data)
+
+
+class AdminUserAssignmentsView(APIView):
+    """
+    GET /admin/users/<id>/assignments/?status=&page=&page_size=
+    Paginated version of AdminUserDetailView's embedded first page — used by the User Details
+    page's "Assignments" card to fetch page 2 onward, or to switch the ACTIVE / COMPLETED filter,
+    without re-fetching the rest of the user's profile.
+    """
+    permission_classes = [IsAdminRole]
+
+    def get(self, request, pk):
+        from emergencies.models import IncidentCategory
+
+        user = get_object_or_404(User, pk=pk)
+        if user.role != UserRole.VOLUNTEER:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        names = dict(IncidentCategory.objects.values_list("code", "name"))
+        params = request.query_params
+        return Response(_volunteer_assignments_page(
+            user, names,
+            status_filter=params.get("status", ""),
+            page=params.get("page"),
+            page_size=params.get("page_size"),
+        ))
 
 
 class BlockUserSerializer(serializers.Serializer):

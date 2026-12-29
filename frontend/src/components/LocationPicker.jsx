@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MapPin, Search, Crosshair, Loader2, X } from 'lucide-react';
-import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION } from '../utils/leaflet';
+import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION, TILE_OPTIONS } from '../utils/leaflet';
 
 // Free services used here (no API key, no card):
 //  - Photon (photon.komoot.io): place search while typing (built for search-as-you-type)
@@ -60,7 +60,7 @@ export default function LocationPicker({ value, onChange }) {
     loadLeaflet().then((L) => {
       if (cancelled || !mapDiv.current || mapRef.current) return;
       const map = L.map(mapDiv.current, { zoomControl: true, scrollWheelZoom: false }).setView([22.5, 79], 4);
-      L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
+      L.tileLayer(TILE_URL, { ...TILE_OPTIONS, attribution: TILE_ATTRIBUTION }).addTo(map);
       // Tap/click anywhere on the map to pin that spot
       map.on('click', (e) => setPoint(e.latlng.lat, e.latlng.lng));
       mapRef.current = map;

@@ -4,7 +4,7 @@ import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import usePersistedState from '../../hooks/usePersistedState.js';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
-import { AdminStat, EmptyState, ErrorBlock, LoadingBlock, Segmented, num } from '../../components/admin/AdminParts.jsx';
+import { AdminStat, EmptyState, ErrorBlock, LoadingBlock, Segmented, PaginationBar, num } from '../../components/admin/AdminParts.jsx';
 import { fmtDateTime } from '../../components/RequestParts.jsx';
 
 // Rating filters. "LOW" = 1 or 2 stars, i.e. the complaints an Admin should look at first
@@ -38,20 +38,24 @@ export default function AdminFeedbackPage() {
   const { navigateTo } = useAuth();
   const [rating, setRating] = usePersistedState('feedback.rating', '');
   const [search, setSearch] = usePersistedState('feedback.q', '');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePersistedState('feedback.pageSize', 10);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  useEffect(() => { setPage(1); }, [rating, search, pageSize]);
 
   const load = useCallback(() => {
     let stale = false;
     setLoading(true);
     setError('');
-    api.adminFeedback({ rating, q: search.trim() })
+    api.adminFeedback({ rating, q: search.trim(), page, page_size: pageSize })
       .then((res) => { if (!stale) setData(res); })
       .catch((e) => { if (!stale) setError(e.message || 'Could not load feedback.'); })
       .finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
-  }, [rating, search]);
+  }, [rating, search, page, pageSize]);
   useEffect(() => load(), [load]);
 
   const sum = data?.summary;
@@ -174,6 +178,17 @@ export default function AdminFeedbackPage() {
             })}
           </div>
         ))}
+        {data && !error && (
+          <PaginationBar
+            page={data.page || page}
+            pages={data.pages || 1}
+            count={data.count || 0}
+            pageSize={pageSize}
+            onPage={setPage}
+            onPageSize={setPageSize}
+            label="reviews"
+          />
+        )}
       </div>
     </AdminLayout>
   );

@@ -2,6 +2,7 @@
 import React from 'react';
 // Auth context hook: gives the current page name and its params
 import { useAuth } from './context/AuthContext.jsx';
+import { NotificationsProvider } from './context/NotificationsContext.jsx';
 
 // Shared layout components (used only on normal user pages)
 import Navbar from './components/Navbar.jsx';
@@ -11,6 +12,7 @@ import IncomingCallBanner from './components/IncomingCallBanner.jsx';
 
 // Public pages
 import HomePage from './pages/public/HomePage.jsx';
+import GalleryPage from './pages/public/GalleryPage.jsx';
 import GuestTrackPage from './pages/public/GuestTrackPage.jsx';
 import ReportEmergencyPage from './pages/public/ReportEmergencyPage.jsx';
 
@@ -33,6 +35,7 @@ import RequestFeedbackPage from './pages/citizen/RequestFeedbackPage.jsx';
 import ProfilePage from './pages/common/ProfilePage.jsx';
 import CallPage from './pages/common/CallPage.jsx';
 import SettingsPage from './pages/common/SettingsPage.jsx';
+import NotificationsPage from './pages/common/NotificationsPage.jsx';
 
 // Volunteer pages
 import VolunteerDashboard from './pages/volunteer/VolunteerDashboard.jsx';
@@ -52,6 +55,8 @@ import AdminAssignmentsPage from './pages/admin/AdminAssignmentsPage.jsx';
 import AdminAssignmentDetailsPage from './pages/admin/AdminAssignmentDetailsPage.jsx';
 import AdminLiveMonitoringPage from './pages/admin/AdminLiveMonitoringPage.jsx';
 import AdminFeedbackPage from './pages/admin/AdminFeedbackPage.jsx';
+import AdminOurWorksPage from './pages/admin/AdminOurWorksPage.jsx';
+import AdminNotificationsPage from './pages/admin/AdminNotificationsPage.jsx';
 import AdminVolunteersPage from './pages/admin/AdminVolunteerManagementPage.jsx';
 
 // Auth pages that must not show the Navbar/Footer.
@@ -66,6 +71,7 @@ function PageRenderer({ page, params }) {
   switch (page) {
     // Public pages
     case 'home':               return <HomePage />;
+    case 'gallery':            return <GalleryPage />;
     case 'report':             return <ReportEmergencyPage />;
     case 'guest-track':        return <GuestTrackPage trackingId={params?.trackingId} guestToken={params?.guestToken} />;
 
@@ -88,6 +94,7 @@ function PageRenderer({ page, params }) {
     case 'profile':            return <ProfilePage />;
     case 'settings':           return <SettingsPage />;
     case 'call':               return <CallPage />;
+    case 'notifications':      return <NotificationsPage />;
 
     // Volunteer pages
     case 'volunteer-dashboard': return <VolunteerDashboard />;
@@ -107,6 +114,8 @@ function PageRenderer({ page, params }) {
     case 'admin-assignment-details': return <AdminAssignmentDetailsPage />;
     case 'admin-monitoring':       return <AdminLiveMonitoringPage />;
     case 'admin-feedback':         return <AdminFeedbackPage />;
+    case 'admin-our-works':        return <AdminOurWorksPage />;
+    case 'admin-notifications':    return <AdminNotificationsPage />;
     case 'admin-volunteers':       return <AdminVolunteersPage />;
 
     // Unknown page name falls back to Home
@@ -126,23 +135,25 @@ export default function App() {
   const isFullscreen = FULLSCREEN_PAGES.includes(currentPage) || isAdminPage;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
-      {/* Floating theme switch only on auth pages and admin login (other admin pages have it in AdminLayout) */}
-      {isFullscreen && (!isAdminPage || currentPage === 'admin-login') && currentPage !== 'call' && <ThemeToggle floating />}
+    <NotificationsProvider>
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+        {/* Floating theme switch only on auth pages and admin login (other admin pages have it in AdminLayout) */}
+        {isFullscreen && (!isAdminPage || currentPage === 'admin-login') && currentPage !== 'call' && <ThemeToggle floating />}
 
-      {/* Shows a ringing banner on any page when someone calls this user */}
-      <IncomingCallBanner />
+        {/* Shows a ringing banner on any page when someone calls this user */}
+        <IncomingCallBanner />
 
-      {/* Navbar only on normal user pages */}
-      {!isFullscreen && <Navbar />}
+        {/* Navbar only on normal user pages */}
+        {!isFullscreen && <Navbar />}
 
-      {/* The selected page is rendered here */}
-      <main style={{ flex: 1 }}>
-        <PageRenderer page={currentPage} params={pageParams} />
-      </main>
+        {/* The selected page is rendered here */}
+        <main style={{ flex: 1 }}>
+          <PageRenderer page={currentPage} params={pageParams} />
+        </main>
 
-      {/* Footer only on normal user pages */}
-      {!isFullscreen && <Footer />}
-    </div>
+        {/* Footer only on normal user pages */}
+        {!isFullscreen && <Footer />}
+      </div>
+    </NotificationsProvider>
   );
 }

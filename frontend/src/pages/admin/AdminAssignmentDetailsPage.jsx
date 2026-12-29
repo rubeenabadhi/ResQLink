@@ -10,7 +10,7 @@ import CallButtons from '../../components/CallButtons.jsx';
 import ChatPopup from '../../components/ChatPopup.jsx';
 import ConfirmDialog from '../../components/ConfirmDialog.jsx';
 import { EmptyState, ErrorBlock, LoadingBlock, StatusChip, SeverityChip, Toast, Initials } from '../../components/admin/AdminParts.jsx';
-import { Panel, Field, LocationPanel, UpdatesList, RequestStyles, fmtDateTime } from '../../components/RequestParts.jsx';
+import { Panel, Field, LocationPanel, UpdatesList, RequestStyles, fmtDateTime, PhotosPanel } from '../../components/RequestParts.jsx';
 
 const LIVE = ['ASSIGNED', 'IN_PROGRESS'];
 
@@ -105,6 +105,8 @@ export default function AdminAssignmentDetailsPage() {
               </div>
               <div style={{ marginTop: 14, fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{emergency.description}</div>
             </Panel>
+
+            <PhotosPanel emergencyId={emergency.id} canManage />
 
             <LocationPanel address={emergency.address} landmark={emergency.landmark} latitude={emergency.latitude} longitude={emergency.longitude} />
 

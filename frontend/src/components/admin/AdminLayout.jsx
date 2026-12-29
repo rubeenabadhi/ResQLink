@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard, Users, Siren, HeartHandshake, ClipboardList, Radar, Building2, HandCoins, BarChart3,
-  MessageSquareWarning, Bell, ScrollText, Settings, LogOut, Menu, X,
+  MessageSquareWarning, Bell, ScrollText, Settings, LogOut, Menu, X, Camera,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import ThemeToggle from '../ThemeToggle.jsx';
+import NotificationBell from '../NotificationBell.jsx';
 import { Initials } from './AdminParts.jsx';
 import { PAGE_MAX } from '../RequestParts.jsx';
 
@@ -23,7 +24,8 @@ const MENU = [
     { label: 'Donations & Funds', icon: HandCoins },
     { label: 'Reports & Analytics', icon: BarChart3 },
     { page: 'admin-feedback', label: 'Complaints & Feedback', icon: MessageSquareWarning },
-    { label: 'Notifications', icon: Bell },
+    { page: 'admin-our-works', label: 'Our Works', icon: Camera },
+    { page: 'admin-notifications', label: 'Notifications', icon: Bell },
     { label: 'Activity & Audit Logs', icon: ScrollText },
   ] },
 ];
@@ -105,6 +107,7 @@ export default function AdminLayout({ active, title, subtitle, actions, children
             Admin Console › {title}
           </div>
           <ThemeToggle />
+          <NotificationBell />
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Initials name={name} size={34} />
             <div className="adm-name" style={{ lineHeight: 1.2 }}>

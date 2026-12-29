@@ -1,5 +1,6 @@
 import re
 from rest_framework import serializers
+from accounts.models import UserRole
 from .models import (
     EmergencyFeedback, EmergencyRequest, EmergencyStatusUpdate, IncidentCategory, VolunteerOffer,
     generate_guest_token,
@@ -85,6 +86,8 @@ class EmergencyStatusUpdateSerializer(serializers.ModelSerializer):
 
     def get_updated_by_name(self, obj):
         if obj.updated_by:
+            if obj.updated_by.role == UserRole.ADMIN or obj.updated_by.is_staff or obj.updated_by.is_superuser:
+                return "Coordinator"
             return obj.updated_by.get_full_name() or obj.updated_by.username
         return "System"
 

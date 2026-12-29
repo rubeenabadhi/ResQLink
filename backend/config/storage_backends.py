@@ -81,18 +81,56 @@ class CloudinaryPrivateStorage(Storage):
             secure=True,
         )
 
+    def _server_timestamp(self):
+        """Read current UTC unix time from Cloudinary's HTTP Date header as a fallback when the
+        host/container clock is skewed by more than 1 hour (which Cloudinary rejects as
+        'Stale request'). Even error responses (401/404/405) carry the server's Date header.
+        Returns an int unix timestamp, or None if unavailable."""
+        from email.utils import parsedate_to_datetime
+        for url in (
+            f'https://api.cloudinary.com/v1_1/{settings.CLOUDINARY_CLOUD_NAME}/ping',
+            'https://api.cloudinary.com',
+            'https://res.cloudinary.com',
+        ):
+            for method in ('HEAD', 'GET'):
+                try:
+                    req = urllib.request.Request(url, method=method)
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        date_hdr = resp.headers.get('Date')
+                except urllib.error.HTTPError as exc:
+                    date_hdr = exc.headers.get('Date') if exc.headers else None
+                except Exception:
+                    date_hdr = None
+                if date_hdr:
+                    try:
+                        return int(parsedate_to_datetime(date_hdr).timestamp())
+                    except Exception:
+                        pass
+        return None
+
     def _save(self, name, content):
+        import cloudinary.exceptions
         import cloudinary.uploader
         self._configure()
-        result = cloudinary.uploader.upload(
-            content,
-            public_id=name,
-            resource_type='auto',      # let Cloudinary tell image/video/raw apart on its own
-            type='authenticated',      # never reachable without a signed URL
-            overwrite=True,
-            unique_filename=False,     # keep the exact name Django's upload_to already built
-            invalidate=True,
-        )
+        options = {
+            'public_id': name,
+            'resource_type': 'auto',      # let Cloudinary tell image/video/raw apart on its own
+            'type': 'authenticated',      # never reachable without a signed URL
+            'overwrite': True,
+            'unique_filename': False,     # keep the exact name Django's upload_to already built
+            'invalidate': True,
+        }
+        try:
+            result = cloudinary.uploader.upload(content, **options)
+        except cloudinary.exceptions.BadRequest as exc:
+            if 'stale request' not in str(exc).lower():
+                raise
+            server_ts = self._server_timestamp()
+            if server_ts is None:
+                raise
+            if hasattr(content, 'seek'):
+                content.seek(0)
+            result = cloudinary.uploader.upload(content, timestamp=server_ts, **options)
         return result['public_id']
 
     def get_available_name(self, name, max_length=None):
@@ -125,7 +163,7 @@ class CloudinaryPrivateStorage(Storage):
 
     def open(self, name, mode='rb'):
         try:
-            with urllib.request.urlopen(self.url(name)) as response:
+            with urllib.request.urlopen(self.url(name), timeout=10) as response:
                 return ContentFile(response.read(), name=name)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:

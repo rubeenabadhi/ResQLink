@@ -39,6 +39,8 @@ export function pinIcon(L, color = '#DC2626') {
   });
 }
 
-// OpenStreetMap tiles. The attribution text is required by the OSM licence.
+// OpenStreetMap Standard tiles: best local detail (small roads, buildings, landmarks in Kerala/India),
+// completely free and requires no API key. Attribution is required by the OSM licence.
 export const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 export const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+export const TILE_OPTIONS = { maxZoom: 19 };

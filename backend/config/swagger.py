@@ -20,7 +20,7 @@ SWAGGER_UI_HTML = """<!DOCTYPE html>
 <body>
 <div class="header-banner">
   <h1>🚨 ResQLink Emergency Response API</h1>
-  <span>Week 1: Authentication & Emergency Reporting</span>
+  <span> Authentication & Emergency Reporting</span>
 </div>
 <div id="swagger-ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5.11.0/swagger-ui-bundle.js" charset="UTF-8"></script>
@@ -67,7 +67,7 @@ OPENAPI_SPEC = {
     "openapi": "3.0.3",
     "info": {
         "title": "ResQLink Emergency Response Platform API",
-        "description": "API documentation for ResQLink Week 1: User Authentication, Citizen & Guest Emergency Reporting, and Secure Emergency Tracking.",
+        "description": "API documentation for ResQLink  User Authentication, Citizen & Guest Emergency Reporting, and Secure Emergency Tracking.",
         "version": "1.0.0"
     },
     "servers": [

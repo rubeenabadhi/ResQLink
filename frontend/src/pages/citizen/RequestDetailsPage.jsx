@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import {
   PAGE_MAX, STATUS_STYLE, SEVERITY_STYLE, chip, fmtDateTime, RequestStyles, Panel, Field,
-  buildSteps, VerticalTimeline, LocationPanel, TeamPanel,
+  buildSteps, VerticalTimeline, LocationPanel, TeamPanel, PhotosPanel,
 } from '../../components/RequestParts';
 import CallButtons from '../../components/CallButtons';
 import ChatPopup from '../../components/ChatPopup';
@@ -32,7 +32,7 @@ export default function RequestDetailsPage({ id }) {
   // Keep the status fresh while the request is open (volunteer updates, coordinator decisions)
   useEffect(() => {
     if (!id || !data || ['RESOLVED', 'CANCELLED'].includes(data.status)) return undefined;
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') api.getCitizenEmergencyDetail(id).then(setData).catch(() => {}); }, 6000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') api.getCitizenEmergencyDetail(id).then(setData).catch(() => {}); }, 30000);
     return () => clearInterval(timer);
   }, [id, data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -112,6 +112,8 @@ export default function RequestDetailsPage({ id }) {
                 <Field label="Services requested">{needs.length ? needs.join(' · ') : 'None selected'}</Field>
               </div>
             </Panel>
+
+            <PhotosPanel emergencyId={data.id} canManage canUpload trackingId={data.tracking_id} />
 
             <LocationPanel address={data.address} landmark={data.landmark} latitude={data.latitude} longitude={data.longitude} />
           </div>

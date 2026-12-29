@@ -27,6 +27,27 @@ LIVE_STATUSES = services.LIVE_STATUSES
 MAX_TEAM_SIZE = services.MAX_TEAM_SIZE
 
 
+def _paginate(qs, request, default_size=10, max_size=100):
+    """Shared pagination helper for Admin list endpoints. Returns (rows_slice, meta_dict)."""
+    def _int(val, fallback, low, high):
+        try:
+            return min(max(int(val), low), high)
+        except (TypeError, ValueError):
+            return fallback
+
+    page_size = _int(request.query_params.get('page_size'), default_size, 1, max_size)
+    count = qs.count()
+    pages = max(1, -(-count // page_size))
+    page = _int(request.query_params.get('page'), 1, 1, pages)
+    start = (page - 1) * page_size
+    return qs[start:start + page_size], {
+        'count': count,
+        'page': page,
+        'pages': pages,
+        'page_size': page_size,
+    }
+
+
 class AdminEmergencyListView(APIView):
     """
     GET /emergencies/admin/emergencies/
@@ -62,8 +83,9 @@ class AdminEmergencyListView(APIView):
                 | Q(reporter_phone__icontains=q)
             )
 
-        serializer = EmergencyListSerializer(emergencies, many=True)
-        return Response({"count": emergencies.count(), "results": serializer.data}, status=status.HTTP_200_OK)
+        page_qs, meta = _paginate(emergencies, request, default_size=10)
+        serializer = EmergencyListSerializer(page_qs, many=True)
+        return Response({**meta, "results": serializer.data}, status=status.HTTP_200_OK)
 
 
 class AdminEmergencyDetailView(APIView):
@@ -247,9 +269,10 @@ class AdminAssignmentsView(APIView):
                 | Q(volunteer_offers__volunteer__username__icontains=q)
             ).distinct()
 
+        page_qs, meta = _paginate(qs, request, default_size=10)
         cat_names = dict(IncidentCategory.objects.values_list('code', 'name'))
         results = []
-        for e in qs[:100]:
+        for e in page_qs:
             team = [{
                 'offer_id': str(o.id),
                 'volunteer_id': str(o.volunteer_id),
@@ -276,7 +299,7 @@ class AdminAssignmentsView(APIView):
                 'team': team,
             })
 
-        return Response({'counts': counts, 'count': len(results), 'results': results}, status=status.HTTP_200_OK)
+        return Response({'counts': counts, **meta, 'results': results}, status=status.HTTP_200_OK)
 
 
 class AdminLiveMonitoringView(APIView):
@@ -399,7 +422,8 @@ class AdminFeedbackListView(APIView):
             qs = qs.filter(Q(emergency__tracking_id__icontains=q.lstrip('#')) | Q(comment__icontains=q)
                            | Q(reporter__first_name__icontains=q) | Q(reporter__last_name__icontains=q))
 
-        rows = list(qs[:200])
+        page_qs, meta = _paginate(qs, request, default_size=10)
+        rows = list(page_qs)
         team_by_emergency = {}
         for offer in VolunteerOffer.objects.filter(
             emergency_id__in=[f.emergency_id for f in rows], status=VolunteerOffer.Status.CONFIRMED,
@@ -409,6 +433,7 @@ class AdminFeedbackListView(APIView):
 
         return Response({
             'summary': summary,
+            **meta,
             'results': [
                 {
                     'id': str(f.id),

@@ -10,6 +10,10 @@ from .views import (
     EmergencyMediaUploadView,
     EmergencyMediaListView,
     EmergencyMediaView,
+    PublicGalleryView,
+    AdminGalleryDeleteView,
+    AdminGalleryListView,
+    AdminGalleryItemView,
     AvailableEmergenciesView,
     AvailableEmergencyDetailView,
     VolunteerOfferCreateView,
@@ -30,6 +34,12 @@ from .lifecycle_api import (
     EmergencyFeedbackView,
 )
 from .chat_api import EmergencyMessagesView, EmergencyMessagesReadView
+from .notifications_api import (
+    NotificationListView,
+    NotificationUnreadCountView,
+    NotificationMarkReadView,
+    NotificationMarkAllReadView,
+)
 from .admin_api import (
     AdminEmergencyListView,
     AdminEmergencyDetailView,
@@ -55,6 +65,10 @@ urlpatterns = [
     path("meta/", EmergencyMetadataView.as_view(), name="metadata"),
     path("ai-assist/", AiAssistView.as_view(), name="ai-assist"),
     path("media/", EmergencyMediaUploadView.as_view(), name="media-upload"),
+    path("gallery/", PublicGalleryView.as_view(), name="public-gallery"),
+    path("gallery/<uuid:media_id>/", AdminGalleryDeleteView.as_view(), name="admin-gallery-delete"),
+    path("admin/gallery/", AdminGalleryListView.as_view(), name="admin-gallery-list"),
+    path("admin/gallery/<uuid:media_id>/", AdminGalleryItemView.as_view(), name="admin-gallery-item"),
     path("<uuid:pk>/media/", EmergencyMediaListView.as_view(), name="media-list"),
     path("<uuid:pk>/media/<uuid:media_id>/", EmergencyMediaView.as_view(), name="media-detail"),
     # Volunteer availability workflow
@@ -96,4 +110,9 @@ urlpatterns = [
     path("admin/assignments/", AdminAssignmentsView.as_view(), name="admin-assignments"),
     path("admin/feedback/", AdminFeedbackListView.as_view(), name="admin-feedback"),
     path("admin/monitoring/", AdminLiveMonitoringView.as_view(), name="admin-monitoring"),
+    # In-app live notifications (all logged-in roles: Admin, Volunteer, Citizen)
+    path("notifications/", NotificationListView.as_view(), name="notifications-list"),
+    path("notifications/unread-count/", NotificationUnreadCountView.as_view(), name="notifications-unread-count"),
+    path("notifications/read-all/", NotificationMarkAllReadView.as_view(), name="notifications-read-all"),
+    path("notifications/<uuid:pk>/read/", NotificationMarkReadView.as_view(), name="notifications-mark-read"),
 ]

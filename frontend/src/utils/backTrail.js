@@ -13,6 +13,8 @@ export const PAGE_LABEL = {
   'admin-assignment-details': 'Assignment Details',
   'admin-dashboard': 'Dashboard',
   'admin-feedback': 'Complaints & Feedback',
+  'admin-users': 'User Management',
+  'admin-volunteers': 'Volunteer Management',
 };
 
 // Where Back should go from the current page: the page it was opened from, or `fallback` when opened directly

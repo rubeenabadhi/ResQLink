@@ -294,10 +294,18 @@ class EmergencyMedia(models.Model):
     """A photo attached to an emergency report (max 3 per report, validated in the serializer)."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     emergency = models.ForeignKey(EmergencyRequest, on_delete=models.CASCADE, related_name='media')
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='uploaded_emergency_media',
+    )
     image = models.ImageField(storage=get_private_storage, upload_to='emergency/%Y/%m/')
     content_type = models.CharField(max_length=40)
     size_bytes = models.PositiveIntegerField()
     uploaded_at = models.DateTimeField(auto_now_add=True)
+    # Only volunteer-uploaded photos may be published to the public "Our Works" gallery
+    # (enforced in EmergencyMediaUploadView and PublicGalleryView). Citizen and guest uploads
+    # are always private (visible only to the reporter, verified volunteers, and admins).
+    is_public = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['uploaded_at']
@@ -476,3 +484,50 @@ class EmergencyFeedback(models.Model):
 
     def __str__(self):
         return f"{self.emergency.tracking_id}: {self.rating}/5"
+
+
+class Notification(models.Model):
+    """
+    Persistent in-app notification for one user (Admin, Volunteer, or Citizen).
+    Created by emergencies/notifications.py and pushed immediately over the user's
+    existing WebSocket (/ws/notifications/) so every open tab sees it live without polling.
+    """
+    class EventType(models.TextChoices):
+        EMERGENCY_REPORTED = 'EMERGENCY_REPORTED', 'New Emergency'
+        VOLUNTEER_OFFER = 'VOLUNTEER_OFFER', 'Volunteer Available'
+        EMERGENCY_VERIFIED = 'EMERGENCY_VERIFIED', 'Emergency Verified'
+        VOLUNTEER_ASSIGNED = 'VOLUNTEER_ASSIGNED', 'Volunteer Assigned'
+        VOLUNTEER_DECLINED = 'VOLUNTEER_DECLINED', 'Offer Declined'
+        STATUS_UPDATE = 'STATUS_UPDATE', 'Status Update'
+        EMERGENCY_CANCELLED = 'EMERGENCY_CANCELLED', 'Cancelled'
+        EMERGENCY_RESOLVED = 'EMERGENCY_RESOLVED', 'Resolved'
+        CHAT_MESSAGE = 'CHAT_MESSAGE', 'New Message'
+        CALL_AUDIO = 'CALL_AUDIO', 'Voice Call'
+        CALL_VIDEO = 'CALL_VIDEO', 'Video Call'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='notifications'
+    )
+    emergency = models.ForeignKey(
+        EmergencyRequest, on_delete=models.CASCADE, null=True, blank=True, related_name='notifications'
+    )
+    event_type = models.CharField(max_length=32, choices=EventType.choices, db_index=True)
+    title = models.CharField(max_length=160)
+    message = models.TextField(max_length=500)
+    priority = models.CharField(max_length=20, blank=True, default='')
+    tracking_id = models.CharField(max_length=32, blank=True, default='')
+    meta = models.JSONField(default=dict, blank=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['recipient', 'is_read', '-created_at'], name='notif_recip_read_idx'),
+            models.Index(fields=['recipient', 'event_type', '-created_at'], name='notif_recip_type_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.recipient} [{self.event_type}] {self.title}"

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Ban, ShieldCheck, UserCheck, UserX, Mail, Phone, MapPin, CalendarDays, Clock, BadgeCheck, AlertOctagon, PhoneCall } from 'lucide-react';
+import { ArrowLeft, Ban, ShieldCheck, UserCheck, UserX, Mail, Phone, MapPin, CalendarDays, Clock, BadgeCheck, AlertOctagon, PhoneCall, Eye } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { withBack } from '../../utils/backTrail.js';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
 import BlockUserModal from '../../components/admin/BlockUserModal.jsx';
 import RejectVolunteerModal from '../../components/admin/RejectVolunteerModal.jsx';
 import {
-  AccountChip, AdminCard, EmptyState, ErrorBlock, Initials, LoadingBlock, RoleChip, StatusChip, Toast, fmtDate, timeAgo,
+  AccountChip, AdminCard, EmptyState, ErrorBlock, Initials, LoadingBlock, Pager, RoleChip, Segmented, StatusChip, Toast, fmtDate, timeAgo,
 } from '../../components/admin/AdminParts.jsx';
 import { fmtDateTime } from '../../components/RequestParts.jsx';
 
@@ -21,6 +22,88 @@ function Row({ icon: Icon, label, value }) {
         <div style={{ fontSize: 13.5, color: 'var(--text)', wordBreak: 'break-word' }}>{value}</div>
       </div>
     </div>
+  );
+}
+
+// One emergency row, shared by the citizen "Emergency Reports" card and the volunteer "Assignments" card.
+// `badge` is the little "Lead" tag shown only on an assignment where this volunteer led the team.
+function EmergencyRow({ r, badge, onView }) {
+  return (
+    <li style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', paddingBottom: 10, borderBottom: '1px solid var(--border)', minWidth: 0 }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{r.title}</span>
+          {badge}
+        </div>
+        <div className="font-mono" style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{r.tracking_id} · {r.emergency_type_display} · {timeAgo(r.created_at)}</div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <StatusChip status={r.status} />
+        <button type="button" title="View request details" onClick={onView}
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-2)', cursor: 'pointer', flexShrink: 0 }}>
+          <Eye size={14} />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+const ASSIGNMENT_FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'COMPLETED', label: 'Completed' },
+];
+
+// Replaces "Emergency Reports" for a VOLUNTEER account: what this volunteer has actually been
+// assigned to, not reports they filed themselves (that is a citizen thing). Starts from the first
+// page the page's own load() already fetched (`initial`), and only calls the server again once the
+// admin asks for another page or switches the Active/Completed filter — a small in-card pager
+// instead of a separate page, since a busy volunteer's full list can get long.
+function AssignmentsCard({ userId, initial, backPage, pageParams, navigateTo }) {
+  const [data, setData] = useState(initial);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (page === 1 && statusFilter === '') { setData(initial); return undefined; }   // already have this one
+    let dead = false;
+    setLoading(true);
+    api.adminUserAssignments(userId, { status: statusFilter, page })
+      .then((d) => { if (!dead) setData(d); })
+      .finally(() => { if (!dead) setLoading(false); });
+    return () => { dead = true; };
+  }, [userId, statusFilter, page, initial]);
+
+  const counts = data.counts || { total: 0, active: 0, completed: 0 };
+
+  return (
+    <AdminCard title="Assignments" hint="Emergencies this volunteer has responded to"
+      action={<span style={{ fontSize: 12, color: 'var(--text-3)' }}>{counts.total} total · {counts.active} active · {counts.completed} completed</span>}>
+      <div style={{ marginBottom: 12 }}>
+        <Segmented label="Filter assignments" value={statusFilter}
+          onChange={(v) => { setStatusFilter(v); setPage(1); }}
+          options={ASSIGNMENT_FILTERS.map((f) => ({ ...f, count: f.value === '' ? counts.total : f.value === 'ACTIVE' ? counts.active : counts.completed }))} />
+      </div>
+      {data.results.length === 0 ? (
+        <EmptyState text="This volunteer has not been assigned to any emergency yet." />
+      ) : (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10, opacity: loading ? 0.6 : 1, transition: 'opacity .15s' }}>
+          {data.results.map((r) => (
+            <EmergencyRow key={r.id} r={r}
+              badge={r.is_lead && (
+                <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.05em', textTransform: 'uppercase', padding: '2px 7px', borderRadius: 999, background: 'var(--navy)', color: '#fff', flexShrink: 0 }}>Lead</span>
+              )}
+              onView={() => navigateTo('admin-emergency-offers', withBack(backPage, pageParams, { id: r.id }))} />
+          ))}
+        </ul>
+      )}
+      {data.pages > 1 && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+          <Pager page={data.page} pages={data.pages} onPage={setPage} />
+        </div>
+      )}
+    </AdminCard>
   );
 }
 
@@ -149,22 +232,21 @@ export default function AdminUserDetailsPage() {
               </AdminCard>
             )}
 
-            <AdminCard title="Emergency Reports" hint="Reports submitted from this account"
-              action={<span style={{ fontSize: 12, color: 'var(--text-3)' }}>{u.reports.count} total · {u.reports.active} active</span>}>
-              {u.reports.recent.length === 0 ? <EmptyState text="This user has not reported any emergency." /> : (
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
-                  {u.reports.recent.map((r) => (
-                    <li key={r.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</div>
-                        <div className="font-mono" style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{r.tracking_id} · {r.emergency_type_display} · {timeAgo(r.created_at)}</div>
-                      </div>
-                      <StatusChip status={r.status} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </AdminCard>
+            {u.role === 'VOLUNTEER' ? (
+              <AssignmentsCard userId={u.id} initial={u.assignments} backPage={backPage} pageParams={pageParams} navigateTo={navigateTo} />
+            ) : (
+              <AdminCard title="Emergency Reports" hint="Reports submitted from this account"
+                action={<span style={{ fontSize: 12, color: 'var(--text-3)' }}>{u.reports.count} total · {u.reports.active} active</span>}>
+                {u.reports.recent.length === 0 ? <EmptyState text="This user has not reported any emergency." /> : (
+                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
+                    {u.reports.recent.map((r) => (
+                      <EmergencyRow key={r.id} r={r}
+                        onView={() => navigateTo('admin-emergency-offers', withBack(backPage, pageParams, { id: r.id }))} />
+                    ))}
+                  </ul>
+                )}
+              </AdminCard>
+            )}
           </div>
         </div>
       )}

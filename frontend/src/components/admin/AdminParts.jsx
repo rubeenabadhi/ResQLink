@@ -191,6 +191,39 @@ export function Pager({ page, pages, onPage }) {
   );
 }
 
+// Reusable pagination footer for every Admin list page: shows range ("Showing 1 to 10 of 42"),
+// optional "Rows per page" selector, and the shared <Pager /> buttons.
+export function PaginationBar({
+  page = 1,
+  pages = 1,
+  count = 0,
+  pageSize = 10,
+  onPage,
+  onPageSize,
+  sizes = [10, 25, 50],
+  label = 'items',
+}) {
+  if (!count) return null;
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(page * pageSize, count);
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
+      <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
+        Showing {num(from)} to {num(to)} of {num(count)} {label}
+      </span>
+      {onPageSize && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-2)' }}>
+          Rows per page
+          <select className="input-field" value={pageSize} onChange={(e) => onPageSize(Number(e.target.value))} style={{ padding: '4px 8px', width: 'auto' }}>
+            {sizes.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+      )}
+      <Pager page={page} pages={pages} onPage={onPage} />
+    </div>
+  );
+}
+
 // Green "Status Updated" box in the top-right corner; disappears by itself
 // Maps a toast "tone" to its icon + colour tokens. Defaults to 'success' so every
 // existing <Toast title message onClose /> call site (which never passed a tone)

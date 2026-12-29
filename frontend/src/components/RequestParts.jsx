@@ -1,6 +1,8 @@
-import React, { useEffect, useRef } from 'react';
-import { Lock, MapPin, Phone, MessageSquare, Mic, Check, Clock } from 'lucide-react';
-import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION } from '../utils/leaflet';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Lock, MapPin, Phone, MessageSquare, Mic, Check, Clock, Loader2, X } from 'lucide-react';
+import { loadLeaflet, pinIcon, TILE_URL, TILE_ATTRIBUTION, TILE_OPTIONS } from '../utils/leaflet';
+import { api } from '../api/client';
 
 // ── One page width for every page of the app ────────────────────────────────
 // Change this single number to resize all pages together.
@@ -186,7 +188,7 @@ function PinMap({ lat, lng }) {
     loadLeaflet().then((L) => {
       if (dead || !ref.current) return;
       map = L.map(ref.current, { zoomControl: true, scrollWheelZoom: false }).setView([lat, lng], 15);
-      L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
+      L.tileLayer(TILE_URL, { ...TILE_OPTIONS, attribution: TILE_ATTRIBUTION }).addTo(map);
       L.marker([lat, lng], { icon: pinIcon(L) }).addTo(map);
     }).catch(() => {});
     return () => { dead = true; if (map) map.remove(); };
@@ -264,6 +266,220 @@ export function CommunicationPanel({ status }) {
         <DisabledAction icon={<Mic size={15} />} reason={reason}>Voice call</DisabledAction>
       </div>
       <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 10, display: 'flex', gap: 6, alignItems: 'center' }}><Clock size={12} /> {reason}.</div>
+    </Panel>
+  );
+}
+
+// ── Attached photos (citizen/guest/volunteer upload, visible to the reporter, the assigned team
+// and admins) ──
+// The backend decides who may see this emergency's photos at all (see emergencies/views.py's
+// _media_access()); this panel does not repeat that check, it just asks and shows whatever the
+// server is willing to return. Each private photo needs the login header to fetch (same as the
+// avatar), so a plain <img src="..."> cannot load it directly — every photo is first pulled in
+// as a blob (api.getEmergencyMediaBlobUrl), exactly like ProfilePage already does for the avatar.
+//
+// canManage: show a delete button on each photo (the reporter, a confirmed team member and an
+// admin may all remove any photo on their own report — see EmergencyMediaView.delete()).
+// canUpload: show an "Add Photos" control (needs trackingId, and guestToken for a guest report).
+// Each photo is public or private by the uploader's own choice at upload time (default public,
+// so it can show up in the "Our Works" gallery); that choice never changes after upload.
+export function PhotosPanel({ emergencyId, canManage = false, canUpload = false, canPublish = false, trackingId, guestToken }) {
+  const MAX_PHOTOS = 3;
+  const [items, setItems] = useState(null);   // null = still loading the list, [] = none attached
+  const [urls, setUrls] = useState({});       // media id -> local object URL, filled in one by one
+  const [broken, setBroken] = useState({});   // media id -> true if image fetch failed
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(null);     // media id currently shown full-size, or null
+  const [confirmDelete, setConfirmDelete] = useState(null);  // media id pending a Yes/No, or null
+  const [deleting, setDeleting] = useState(false);
+  const [showUpload, setShowUpload] = useState(false);
+  const [isPublicChoice, setIsPublicChoice] = useState(canPublish);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const fileInputRef = useRef(null);
+
+  const reload = () => {
+    setItems(null);
+    setUrls({});
+    setBroken({});
+    setFailed(false);
+    api.getEmergencyMedia(emergencyId, guestToken).then(setItems).catch(() => setFailed(true));
+  };
+
+  // Step 1: which photos exist (id/size/type/is_public only — no image bytes yet)
+  useEffect(() => { reload(); }, [emergencyId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Step 2: if the server already returned a signed cloud URL (Cloudinary/S3), use it directly
+  // so the browser loads straight from the CDN with no CORS redirect or proxy delay. Otherwise
+  // (local disk storage), fetch each photo's bytes with the auth header as a blob URL.
+  useEffect(() => {
+    if (!items || !items.length) return undefined;
+    let dead = false;
+    const madeUrls = [];
+    const direct = {};
+    items.forEach((m) => {
+      if (m.url) {
+        direct[m.id] = m.url;
+      } else {
+        api.getEmergencyMediaBlobUrl(emergencyId, m.id, guestToken)
+          .then((url) => {
+            if (dead) { URL.revokeObjectURL(url); return; }
+            madeUrls.push(url);
+            setUrls((prev) => ({ ...prev, [m.id]: url }));
+          })
+          .catch(() => {
+            if (!dead) setBroken((prev) => ({ ...prev, [m.id]: true }));
+          });
+      }
+    });
+    if (Object.keys(direct).length) setUrls((prev) => ({ ...prev, ...direct }));
+    // Object URLs hold the image in memory until revoked, so clean them up when this panel goes away
+    return () => { dead = true; madeUrls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [items, emergencyId]);
+
+  const doDelete = async (mediaId) => {
+    setDeleting(true);
+    try {
+      await api.deleteEmergencyMedia(emergencyId, mediaId);
+      if (urls[mediaId]) URL.revokeObjectURL(urls[mediaId]);
+      setItems((prev) => prev.filter((m) => m.id !== mediaId));
+      setOpen((cur) => (cur === mediaId ? null : cur));
+    } catch { /* the thumbnail simply stays put; nothing destructive half-happened */ }
+    setDeleting(false);
+    setConfirmDelete(null);
+  };
+
+  const doUpload = async (files) => {
+    if (!files || !files.length) return;
+    setUploading(true);
+    setUploadError('');
+    try {
+      await api.uploadEmergencyPhotos(trackingId, guestToken, Array.from(files), canPublish ? isPublicChoice : false);
+      setShowUpload(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      reload();
+    } catch (e) {
+      setUploadError(e.message || 'Could not upload those photos.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+    setUploading(false);
+  };
+
+  if (failed) return null;                                           // quiet failure: the rest of the page still works
+  if (items && items.length === 0 && !canUpload) return null;        // nothing attached, and no way to add any here
+  const myGroup = canPublish ? 'VOLUNTEER' : 'REPORTER';
+  const myCount = items ? items.filter((m) => (m.uploader_role || 'REPORTER') === myGroup).length : 0;
+  const atLimit = items && myCount >= MAX_PHOTOS;
+
+  return (
+    <Panel title={items ? (canUpload ? `Attached Photos (${items.length} · you added ${myCount} of ${MAX_PHOTOS})` : `Attached Photos (${items.length})`) : 'Attached Photos'}
+      badge={canUpload && !atLimit && (
+        <button type="button" onClick={() => setShowUpload((v) => !v)}
+          style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--royal-text)', background: 'none', border: 'none', cursor: 'pointer' }}>
+          {showUpload ? 'Cancel' : '+ Add Photos'}
+        </button>
+      )}>
+      {showUpload && (
+        <div style={{ border: '1px dashed var(--border)', borderRadius: 10, padding: 12, marginBottom: 12, display: 'grid', gap: 8 }}>
+          <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" multiple
+            onChange={(e) => doUpload(e.target.files)} disabled={uploading} style={{ fontSize: 12.5 }} />
+          {canPublish ? (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, color: 'var(--text-2)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={isPublicChoice} onChange={(e) => setIsPublicChoice(e.target.checked)} disabled={uploading} />
+              Make these photos public (shown to everyone on the "Our Works" page)
+            </label>
+          ) : (
+            <div style={{ fontSize: 11.5, color: 'var(--text-3)' }}>
+              These photos are private and visible only to our response team and coordinators.
+            </div>
+          )}
+          <div style={{ fontSize: 11.5, color: 'var(--text-3)' }}>
+            JPG, PNG or WEBP, up to 5 MB each. {items ? `${MAX_PHOTOS - myCount} slot(s) remaining for you.` : ''}
+          </div>
+          {uploading && <div style={{ fontSize: 12.5, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 6 }}><Loader2 className="spin" size={13} /> Uploading…</div>}
+          {uploadError && <div style={{ fontSize: 12.5, color: 'var(--red-text)' }}>{uploadError}</div>}
+        </div>
+      )}
+      {canUpload && atLimit && (
+        <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 10 }}>
+          You have reached your limit of {MAX_PHOTOS} photos. Remove one of your photos to upload a replacement.
+        </div>
+      )}
+
+      {!items ? (
+        <div style={{ fontSize: 13, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Loader2 className="spin" size={15} /> Loading photos…
+        </div>
+      ) : items.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--text-3)' }}>No photos attached yet.</div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 10 }}>
+          {items.map((m) => (
+            <div key={m.id} style={{ position: 'relative' }}>
+              <button type="button" onClick={() => urls[m.id] && setOpen(m.id)}
+                style={{
+                  padding: 0, border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', width: '100%',
+                  background: 'var(--surface-2)', aspectRatio: '1 / 1', cursor: urls[m.id] ? 'zoom-in' : 'default', display: 'block',
+                }}>
+                {urls[m.id] && !broken[m.id] ? (
+                  <img src={urls[m.id]} alt="Attached to this report"
+                    onError={() => setBroken((prev) => ({ ...prev, [m.id]: true }))}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                ) : broken[m.id] ? (
+                  <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--red-text)', padding: 4, textAlign: 'center' }}>
+                    Could not load
+                  </div>
+                ) : (
+                  <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Loader2 className="spin" size={16} color="var(--text-3)" />
+                  </div>
+                )}
+              </button>
+              {!m.is_public && (
+                <span title="Private — only you and the response team can see this"
+                  style={{ position: 'absolute', top: 5, left: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 6, background: 'rgba(0,0,0,.55)', color: '#fff' }}>
+                  <Lock size={11} />
+                </span>
+              )}
+              {canManage && (
+                <button type="button" title="Remove this photo" onClick={() => setConfirmDelete(m.id)}
+                  style={{ position: 'absolute', top: 5, right: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, borderRadius: 6, border: 'none', background: 'rgba(0,0,0,.55)', color: '#fff', cursor: 'pointer' }}>
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Full-size view rendered in a portal so CSS transforms on parent cards/pages never clip it */}
+      {open && urls[open] && createPortal(
+        <div role="dialog" aria-label="Photo, full size" onClick={() => setOpen(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: '24px 16px', boxSizing: 'border-box' }}>
+          <img src={urls[open]} alt="Attached to this report, full size" onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '88vw', maxHeight: '80vh', objectFit: 'contain', borderRadius: 10, boxShadow: '0 10px 40px rgba(0,0,0,0.5)' }} />
+          <button type="button" onClick={() => setOpen(null)} aria-label="Close"
+            style={{ position: 'fixed', top: 18, right: 18, background: 'rgba(255,255,255,.18)', border: 'none', color: '#fff', borderRadius: '50%', width: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 2001 }}>
+            <X size={18} />
+          </button>
+        </div>,
+        document.body,
+      )}
+
+      {/* Destructive action: a real Yes/No rendered in a portal so it always centers on screen */}
+      {confirmDelete && createPortal(
+        <div className="modal-overlay" role="presentation" style={{ zIndex: 2000 }} onMouseDown={(e) => { if (e.target === e.currentTarget && !deleting) setConfirmDelete(null); }}>
+          <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: 400 }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 800, color: 'var(--text)' }}>Remove this photo?</h3>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--text-2)' }}>This cannot be undone.</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button type="button" className="btn-outline" onClick={() => setConfirmDelete(null)} disabled={deleting}>No</button>
+              <button type="button" className="btn-danger" onClick={() => doDelete(confirmDelete)} disabled={deleting}>{deleting ? 'Removing…' : 'Yes, remove it'}</button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </Panel>
   );
 }

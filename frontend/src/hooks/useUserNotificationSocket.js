@@ -11,7 +11,8 @@ import { getAuthToken } from '../api/client';
 // if it can't connect, this hook simply never calls onEvent again, and the caller's own
 // slower poll is what keeps things right regardless.
 const NO_RETRY_CODES = new Set([4401]);
-const MAX_BACKOFF_MS = 15000;
+const MAX_BACKOFF_MS = 30000;
+const STABLE_MS = 15000;
 
 function wsUrl() {
   const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
@@ -30,6 +31,7 @@ export default function useUserNotificationSocket(onEvent, enabled = true) {
 
     let socket = null;
     let retryTimer = null;
+    let openedAt = 0;
     let backoff = 1000;
     let stopped = false;
 
@@ -37,7 +39,7 @@ export default function useUserNotificationSocket(onEvent, enabled = true) {
       if (stopped) return;
       socket = new WebSocket(wsUrl());
 
-      socket.onopen = () => { backoff = 1000; };
+      socket.onopen = () => { openedAt = Date.now(); };
 
       socket.onmessage = (ev) => {
         try { handlerRef.current(JSON.parse(ev.data)); } catch { /* malformed frame: ignore it */ }
@@ -45,11 +47,14 @@ export default function useUserNotificationSocket(onEvent, enabled = true) {
 
       socket.onclose = (ev) => {
         if (stopped || NO_RETRY_CODES.has(ev.code)) return;
+        // Only reset backoff if the connection stayed healthy; prevents rapid reconnect storms.
+        if (openedAt && Date.now() - openedAt >= STABLE_MS) backoff = 1000;
+        openedAt = 0;
         retryTimer = setTimeout(connect, backoff);
         backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
       };
 
-      socket.onerror = () => { socket && socket.close(); };
+      socket.onerror = () => { if (socket) socket.close(); };
     };
 
     connect();

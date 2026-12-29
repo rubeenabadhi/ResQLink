@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardList, Search, FilterX, Users, Clock, CheckCircle2, Hourglass, ChevronRight } from 'lucide-react';
+import { ClipboardList, Search, FilterX, Users, Clock, CheckCircle2, Hourglass, Eye } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import useAutoRefresh from '../../hooks/useAutoRefresh.js';
 import { withBack } from '../../utils/backTrail.js';
 import usePersistedState from '../../hooks/usePersistedState.js';
 import AdminLayout from '../../components/admin/AdminLayout.jsx';
-import { AdminStat, EmptyState, ErrorBlock, LoadingBlock, Segmented, StatusChip, SeverityChip, num } from '../../components/admin/AdminParts.jsx';
+import { AdminStat, EmptyState, ErrorBlock, LoadingBlock, Segmented, StatusChip, SeverityChip, PaginationBar, num } from '../../components/admin/AdminParts.jsx';
 import { fmtDateTime } from '../../components/RequestParts.jsx';
 
 const FILTERS = [
@@ -22,22 +22,27 @@ export default function AdminAssignmentsPage() {
   const { navigateTo } = useAuth();
   const [status, setStatus] = usePersistedState('assignments.status', 'LIVE');
   const [search, setSearch] = usePersistedState('assignments.q', '');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePersistedState('assignments.pageSize', 10);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Reset to page 1 when filters change
+  useEffect(() => { setPage(1); }, [status, search, pageSize]);
 
   // silent = background refresh: no spinner, and an error keeps the data already on screen
   const load = useCallback((silent = false) => {
     let stale = false;
     if (!silent) { setLoading(true); setError(''); }
-    api.adminAssignments({ status, q: search.trim() })
+    api.adminAssignments({ status, q: search.trim(), page, page_size: pageSize })
       .then((res) => { if (!stale) setData(res); })
       .catch((e) => { if (!stale && !silent) setError(e.message || 'Could not load assignments.'); })
       .finally(() => { if (!stale && !silent) setLoading(false); });
     return () => { stale = true; };
-  }, [status, search]);
+  }, [status, search, page, pageSize]);
   useEffect(() => load(), [load]);
-  useAutoRefresh(() => load(true), 8000);   // keep the list live without a reload
+  useAutoRefresh(() => load(true), 30000);   // keep the list live without a reload
 
   const c = data?.counts || {};
 
@@ -83,17 +88,16 @@ export default function AdminAssignmentsPage() {
           <EmptyState icon={ClipboardList} text="No assignments match this filter." />
         ) : (
           <div style={{ overflowX: 'auto', opacity: loading ? 0.6 : 1, transition: 'opacity .15s' }}>
-            <table className="table">
+            <table className="table adm-compact" style={{ width: '100%', tableLayout: 'fixed' }}>
               <thead>
                 <tr>
-                  <th>Assignment</th>
-                  <th>Emergency ID</th>
+                  <th style={{ width: 175 }}>ID</th>
                   <th>Incident</th>
-                  <th>Priority</th>
-                  <th>Status</th>
-                  <th>Response Team</th>
-                  <th>Updated</th>
-                  <th>Actions</th>
+                  <th style={{ width: 92 }}>Priority</th>
+                  <th style={{ width: 108 }}>Status</th>
+                  <th style={{ width: 145 }}>Team</th>
+                  <th style={{ width: 145 }}>Updated</th>
+                  <th style={{ width: 64, textAlign: 'center' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -102,39 +106,36 @@ export default function AdminAssignmentsPage() {
                   const extra = Math.max(0, item.team.length - 1);
                   return (
                     <tr key={item.id}>
-                      <td className="font-mono" style={{ fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--teal-text)' }}>{item.assignment_id}</td>
-                      <td className="font-mono" style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', color: 'var(--royal-text)' }}>{item.tracking_id}</td>
-                      <td style={{ maxWidth: 230 }}>
-                        <div style={{ fontWeight: 700, color: 'var(--text)' }}>{item.title}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.landmark || item.address}</div>
+                      <td className="font-mono" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal-text)' }}>{item.assignment_id}</div>
+                        <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--royal-text)', marginTop: 2 }}>{item.tracking_id}</div>
+                      </td>
+                      <td style={{ overflow: 'hidden' }}>
+                        <div title={item.title} style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</div>
+                        <div title={item.landmark || item.address} style={{ fontSize: 11.5, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2 }}>{item.landmark || item.address}</div>
                       </td>
                       <td><SeverityChip severity={item.severity} /></td>
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
                           <StatusChip status={item.status} />
                           {item.completion_requested_at && item.status === 'IN_PROGRESS' && (
-                            <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--amber-text)' }}>Sign-off requested</span>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--amber-text)' }}>Sign-off req.</span>
                           )}
                         </div>
                       </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>
-                          <Users size={14} style={{ color: 'var(--text-3)' }} />
-                          <span>{lead ? lead.name : '—'}{extra > 0 ? ` +${extra}` : ''}</span>
+                      <td style={{ overflow: 'hidden' }}>
+                        <div title={lead ? lead.name : '—'} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 700, color: 'var(--text)', overflow: 'hidden' }}>
+                          <Users size={13} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lead ? lead.name : '—'}{extra > 0 ? ` +${extra}` : ''}</span>
                         </div>
                       </td>
-                      <td style={{ whiteSpace: 'nowrap', color: 'var(--text-2)', fontSize: 12.5 }}>{fmtDateTime(item.updated_at)}</td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button type="button" className="btn-primary" style={{ padding: '6px 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            onClick={() => navigateTo('admin-assignment-details', withBack('admin-assignments', {}, { id: item.id }))}>
-                            Manage Team <ChevronRight size={13} />
-                          </button>
-                          <button type="button" className="btn-outline" style={{ padding: '6px 10px', fontSize: 12 }}
-                            onClick={() => navigateTo('admin-emergency-offers', withBack('admin-assignments', {}, { id: item.id }))}>
-                            Review
-                          </button>
-                        </div>
+                      <td style={{ whiteSpace: 'nowrap', color: 'var(--text-2)', fontSize: 12 }}>{fmtDateTime(item.updated_at)}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button type="button" className="btn-outline" title="Review" aria-label="Review"
+                          style={{ width: 34, height: 34, padding: 0, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                          onClick={() => navigateTo('admin-emergency-offers', withBack('admin-assignments', {}, { id: item.id }))}>
+                          <Eye size={16} />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -143,6 +144,17 @@ export default function AdminAssignmentsPage() {
             </table>
           </div>
         ))}
+        {data && !error && (
+          <PaginationBar
+            page={data.page || page}
+            pages={data.pages || 1}
+            count={data.count || 0}
+            pageSize={pageSize}
+            onPage={setPage}
+            onPageSize={setPageSize}
+            label="assignments"
+          />
+        )}
       </div>
     </AdminLayout>
   );

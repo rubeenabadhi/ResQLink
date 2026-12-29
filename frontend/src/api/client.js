@@ -1,5 +1,5 @@
 // Backend address comes from frontend/.env (VITE_API_BASE_URL). The fallback keeps local development working.
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
 
 // One-time move of the old resqnet_* keys to resqlink_* so users who are already logged in stay logged in
 ['access_token', 'refresh_token', 'user', 'theme'].forEach((k) => {
@@ -23,7 +23,7 @@ export const removeAuthToken = () => {
 const PUBLIC_ENDPOINTS = [
   '/accounts/login/', '/accounts/admin/login/', '/accounts/register/', '/accounts/google/', '/accounts/verify-email-otp/',
   '/accounts/resend-otp/', '/accounts/forgot-password/', '/accounts/reset-password/',
-  '/emergencies/meta/', '/emergencies/guest-report/', '/emergencies/ai-assist/',
+  '/emergencies/meta/', '/emergencies/guest-report/', '/emergencies/ai-assist/', '/emergencies/gallery/',
 ];
 
 async function request(endpoint, options = {}) {
@@ -104,6 +104,11 @@ export const api = {
   adminUser: (id) => request(`/accounts/admin/users/${id}/`),
   adminBlockUser: (id, reason) => request(`/accounts/admin/users/${id}/block/`, { method: 'POST', body: JSON.stringify({ reason }) }),
   adminUnblockUser: (id) => request(`/accounts/admin/users/${id}/unblock/`, { method: 'POST' }),
+  // params: { status: '' | 'ACTIVE' | 'COMPLETED', page, page_size } — the Assignments card on a volunteer's User Details page
+  adminUserAssignments: (id, params = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined));
+    return request(`/accounts/admin/users/${id}/assignments/?${query}`);
+  },
   adminVerifyVolunteer: (id) => request(`/accounts/admin/volunteers/${id}/verify/`, { method: 'POST' }),
   adminRejectVolunteer: (id, reason) => request(`/accounts/admin/volunteers/${id}/reject/`, { method: 'POST', body: JSON.stringify({ reason }) }),
 
@@ -185,11 +190,52 @@ export const api = {
   adminConfirmOffer: (offerId) => request(`/emergencies/admin/offers/${offerId}/confirm/`, { method: 'POST' }),
   adminDeclineOffer: (offerId) => request(`/emergencies/admin/offers/${offerId}/decline/`, { method: 'POST' }),
   aiAssist: (payload) => request('/emergencies/ai-assist/', { method: 'POST', body: JSON.stringify(payload), skipAuth: true }),
-  uploadEmergencyPhotos: (trackingId, guestToken, files) => {
+  // isPublic: the uploader's own choice, true by default — a public photo can later show up in
+  // the "Our Works" gallery, a private one never leaves this report's own reporter/team/admin view.
+  uploadEmergencyPhotos: (trackingId, guestToken, files, isPublic = true) => {
     const form = new FormData();
     form.append('tracking_id', trackingId);
     if (guestToken) form.append('token', guestToken);
+    form.append('is_public', isPublic ? 'true' : 'false');
     files.forEach((f) => form.append('images', f));
     return request('/emergencies/media/', { method: 'POST', body: form });
   },
+  // Every photo attached to one report (id/size/type/is_public/url, see PhotosPanel in RequestParts.jsx)
+  getEmergencyMedia: (id, guestToken) => {
+    const qs = guestToken ? `?token=${encodeURIComponent(guestToken)}` : '';
+    return request(`/emergencies/${id}/media/${qs}`);
+  },
+  // One photo's actual bytes. Used as fallback when storage is local disk (cloud URLs load directly).
+  getEmergencyMediaBlobUrl: async (id, mediaId, guestToken) => {
+    const qs = guestToken ? `?token=${encodeURIComponent(guestToken)}` : '';
+    const token = getAuthToken();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(`${API_BASE}/emergencies/${id}/media/${mediaId}/${qs}`, { headers });
+    if (!res.ok) throw new Error('Could not load photo');
+    return URL.createObjectURL(await res.blob());
+  },
+  deleteEmergencyMedia: (id, mediaId) => request(`/emergencies/${id}/media/${mediaId}/`, { method: 'DELETE' }),
+  // Public "Our Works" gallery — no login needed, params: { page, page_size }
+  getPublicGallery: (params = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined));
+    return request(`/emergencies/gallery/?${query}`);
+  },
+  // Admin-only: remove (hide) a volunteer photo from the public "Our Works" gallery
+  adminRemoveGalleryPhoto: (mediaId) => request(`/emergencies/gallery/${mediaId}/`, { method: 'DELETE' }),
+  // Admin Our Works management page: list all volunteer photos (public + hidden), toggle visibility, or delete
+  adminGallery: (params = {}) => {
+    if (typeof params === 'string') return request(`/emergencies/admin/gallery/?visibility=${encodeURIComponent(params)}`);
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)).toString();
+    return request(`/emergencies/admin/gallery/${qs ? `?${qs}` : ''}`);
+  },
+  adminSetGalleryVisibility: (mediaId, isPublic) => request(`/emergencies/admin/gallery/${mediaId}/`, { method: 'PATCH', body: JSON.stringify({ is_public: isPublic }) }),
+  adminDeleteGalleryPhoto: (mediaId) => request(`/emergencies/admin/gallery/${mediaId}/`, { method: 'DELETE' }),
+  // Live in-app notifications (Admin, Volunteer, Citizen)
+  getNotifications: (params = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)).toString();
+    return request(`/emergencies/notifications/${qs ? `?${qs}` : ''}`);
+  },
+  getNotificationUnreadCount: () => request('/emergencies/notifications/unread-count/'),
+  markNotificationRead: (id) => request(`/emergencies/notifications/${id}/read/`, { method: 'POST' }),
+  markAllNotificationsRead: () => request('/emergencies/notifications/read-all/', { method: 'POST' }),
 };

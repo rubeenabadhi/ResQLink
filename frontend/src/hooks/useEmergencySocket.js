@@ -15,7 +15,8 @@ import { getAuthToken } from '../api/client';
 // reconnect with backoff on an unexpected drop, but stop retrying once the server
 // rejects us outright (4401 = bad/expired token, 4403 = not allowed to see this request).
 const NO_RETRY_CODES = new Set([4401, 4403]);
-const MAX_BACKOFF_MS = 15000;
+const MAX_BACKOFF_MS = 30000;
+const STABLE_MS = 15000;
 
 function wsUrl(emergencyId) {
   const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
@@ -34,6 +35,7 @@ export default function useEmergencySocket(emergencyId, onEvent, enabled = true)
 
     let socket = null;
     let retryTimer = null;
+    let openedAt = 0;
     let backoff = 1000;
     let stopped = false;
 
@@ -41,7 +43,7 @@ export default function useEmergencySocket(emergencyId, onEvent, enabled = true)
       if (stopped) return;
       socket = new WebSocket(wsUrl(emergencyId));
 
-      socket.onopen = () => { backoff = 1000; };
+      socket.onopen = () => { openedAt = Date.now(); };
 
       socket.onmessage = (ev) => {
         try { handlerRef.current(JSON.parse(ev.data)); } catch { /* malformed frame: ignore it */ }
@@ -49,11 +51,14 @@ export default function useEmergencySocket(emergencyId, onEvent, enabled = true)
 
       socket.onclose = (ev) => {
         if (stopped || NO_RETRY_CODES.has(ev.code)) return;
+        // Only reset backoff if the connection stayed healthy; prevents rapid reconnect storms.
+        if (openedAt && Date.now() - openedAt >= STABLE_MS) backoff = 1000;
+        openedAt = 0;
         retryTimer = setTimeout(connect, backoff);
         backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
       };
 
-      socket.onerror = () => { socket && socket.close(); };
+      socket.onerror = () => { if (socket) socket.close(); };
     };
 
     connect();

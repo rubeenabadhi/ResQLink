@@ -10,9 +10,9 @@ from django.utils import timezone
 
 from emergencies.models import EmergencyRequest
 
-from .models import CustomUser, EmailOTP
-from .tasks import send_otp_email_task
-from .utils import create_and_send_otp, create_otp, OTP_RESEND_COOLDOWN_SECONDS
+from ..models import CustomUser, EmailOTP
+from ..tasks import send_otp_email_task
+from ..utils import create_and_send_otp, create_otp, OTP_RESEND_COOLDOWN_SECONDS
 
 
 class OtpCeleryTests(TestCase):
